@@ -57,7 +57,7 @@ func newEnv(t *testing.T, limits api.Limits) *env {
 	return &env{t: t, store: s, ca: ca, client: c, url: srv.URL}
 }
 
-var roomy = api.Limits{AttestedInstall: 100, UnattestedInstall: 100, IP: 100, Consent: 100}
+var roomy = api.Limits{AttestedInstall: 100, UnattestedInstall: 100, IP: 100, Consent: 100, Failures: 100}
 
 func (e *env) addApp(id string, mut func(*store.App)) {
 	e.t.Helper()
@@ -258,7 +258,7 @@ func TestAttestationRejected(t *testing.T) {
 }
 
 func TestUnattestedFlow(t *testing.T) {
-	e := newEnv(t, api.Limits{AttestedInstall: 100, UnattestedInstall: 2, IP: 100, Consent: 100})
+	e := newEnv(t, api.Limits{AttestedInstall: 100, UnattestedInstall: 2, IP: 100, Consent: 100, Failures: 100})
 	e.addApp("recurred", nil)
 	e.addApp("strict", func(a *store.App) { a.AllowUnattested = false })
 	h := map[string]string{"Footfall-Install": "6F9619FF-8B86-D011-B42D-00C04FC964FF"}
@@ -336,7 +336,7 @@ func TestStrictEvents(t *testing.T) {
 }
 
 func TestConsent(t *testing.T) {
-	e := newEnv(t, api.Limits{AttestedInstall: 100, UnattestedInstall: 100, IP: 100, Consent: 3})
+	e := newEnv(t, api.Limits{AttestedInstall: 100, UnattestedInstall: 100, IP: 100, Consent: 3, Failures: 100})
 	e.addApp("recurred", nil)
 	send := func(appID, decision string) int {
 		body := fmt.Sprintf(`{"app_id":%q,"decision":%q,"app_version":"1.8.0","platform":"ios"}`, appID, decision)
@@ -414,5 +414,23 @@ func TestGeneratedClientWithHeaders(t *testing.T) {
 		headers(map[string]string{"Footfall-Install": "6F9619FF-8B86-D011-B42D-00C04FC964FF"}))
 	if err != nil || resp.JSON202 == nil || resp.JSON202.Accepted != 1 {
 		t.Fatalf("client: %v %d %s", err, resp.StatusCode(), resp.Body)
+	}
+}
+
+func TestFailureBudget(t *testing.T) {
+	e := newEnv(t, api.Limits{AttestedInstall: 100, UnattestedInstall: 100, IP: 100, Consent: 100, Failures: 2})
+	e.addApp("recurred", nil)
+	stranger := attesttest.NewDevice(t, team+"."+bundle)
+	body := batchJSON(t, "recurred", "b1")
+	if r := e.post("/v1/events", batchJSON(t, "ghost", "b1"), nil); r.StatusCode != http.StatusNotFound {
+		t.Fatalf("unknown app: %d", r.StatusCode)
+	}
+	if r := e.post("/v1/events", body, signed(t, stranger, body)); r.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unknown key: %d", r.StatusCode)
+	}
+	h := map[string]string{"Footfall-Install": "6F9619FF-8B86-D011-B42D-00C04FC964FF"}
+	r := e.post("/v1/events", body, h)
+	if r.StatusCode != http.StatusTooManyRequests || r.Header.Get("Retry-After") == "" {
+		t.Fatalf("after two failures even a valid request is refused: %d", r.StatusCode)
 	}
 }

@@ -29,10 +29,12 @@ type Limits struct {
 	UnattestedInstall int
 	IP                int
 	Consent           int
+	// Failures caps unknown apps, unknown installs and failed authentication per client IP.
+	Failures int
 }
 
 // DefaultLimits are the production rate limits.
-var DefaultLimits = Limits{AttestedInstall: 60, UnattestedInstall: 12, IP: 30, Consent: 10}
+var DefaultLimits = Limits{AttestedInstall: 60, UnattestedInstall: 12, IP: 30, Consent: 10, Failures: 30}
 
 // Deps are the server's collaborators.
 type Deps struct {
@@ -54,6 +56,7 @@ type Server struct {
 	attestIP   *ratelimit.Limiter
 	ingestIP   *ratelimit.Limiter
 	consentIP  *ratelimit.Limiter
+	failIP     *ratelimit.Limiter
 }
 
 var _ StrictServerInterface = (*Server)(nil)
@@ -74,6 +77,7 @@ func NewHandler(d Deps) (http.Handler, error) {
 		attestIP:   ratelimit.New(d.Limits.IP, d.Now),
 		ingestIP:   ratelimit.New(d.Limits.IP, d.Now),
 		consentIP:  ratelimit.New(d.Limits.Consent, d.Now),
+		failIP:     ratelimit.New(d.Limits.Failures, d.Now),
 	}
 
 	spec, err := GetSwagger()
@@ -125,6 +129,20 @@ func (s *Server) limited(l *ratelimit.Limiter, scope, key string) (int, bool) {
 	return ratelimit.RetryAfterSeconds(wait), true
 }
 
+// blocked refuses clients that used up their failure budget, before any database work.
+func (s *Server) blocked(ctx context.Context) (int, bool) {
+	ok, wait := s.failIP.Peek(infoFrom(ctx).ipKey)
+	if ok {
+		return 0, false
+	}
+	s.d.Metrics.RateLimited.WithLabelValues("failures_ip").Inc()
+	return ratelimit.RetryAfterSeconds(wait), true
+}
+
+func (s *Server) failed(ctx context.Context) {
+	s.failIP.Allow(infoFrom(ctx).ipKey)
+}
+
 func rateLimited(retry int) RateLimitedJSONResponse {
 	return RateLimitedJSONResponse{Body: Error{Error: "rate limited"}, Headers: RateLimitedResponseHeaders{RetryAfter: retry}}
 }
@@ -133,6 +151,7 @@ func rateLimited(retry int) RateLimitedJSONResponse {
 func (s *Server) appStatus(ctx context.Context, id string, allowDisabled bool) (store.App, int, error) {
 	app, err := s.d.Store.GetApp(ctx, id)
 	if errors.Is(err, store.ErrNotFound) {
+		s.failed(ctx)
 		return app, http.StatusNotFound, nil
 	}
 	if err != nil {
@@ -146,7 +165,10 @@ func (s *Server) appStatus(ctx context.Context, id string, allowDisabled bool) (
 
 // PostAttestChallenge issues a single-use challenge.
 func (s *Server) PostAttestChallenge(ctx context.Context, req PostAttestChallengeRequestObject) (PostAttestChallengeResponseObject, error) {
-	if retry, ok := s.limited(s.attestIP, "attest_ip", infoFrom(ctx).ip.String()); ok {
+	if retry, ok := s.blocked(ctx); ok {
+		return PostAttestChallenge429JSONResponse{rateLimited(retry)}, nil
+	}
+	if retry, ok := s.limited(s.attestIP, "attest_ip", infoFrom(ctx).ipKey); ok {
 		return PostAttestChallenge429JSONResponse{rateLimited(retry)}, nil
 	}
 	app, status, err := s.appStatus(ctx, req.Body.AppId, false)
@@ -171,7 +193,10 @@ func (s *Server) PostAttestChallenge(ctx context.Context, req PostAttestChalleng
 
 // PostAttest verifies an attestation and creates the install.
 func (s *Server) PostAttest(ctx context.Context, req PostAttestRequestObject) (PostAttestResponseObject, error) {
-	if retry, ok := s.limited(s.attestIP, "attest_ip", infoFrom(ctx).ip.String()); ok {
+	if retry, ok := s.blocked(ctx); ok {
+		return PostAttest429JSONResponse{rateLimited(retry)}, nil
+	}
+	if retry, ok := s.limited(s.attestIP, "attest_ip", infoFrom(ctx).ipKey); ok {
 		return PostAttest429JSONResponse{rateLimited(retry)}, nil
 	}
 	b := req.Body
@@ -187,6 +212,7 @@ func (s *Server) PostAttest(ctx context.Context, req PostAttestRequestObject) (P
 	now := s.d.Now()
 	if err := s.d.Store.ConsumeChallenge(ctx, app.ID, b.Challenge, now); errors.Is(err, store.ErrNotFound) {
 		s.d.Metrics.AuthFailures.WithLabelValues("attestation", "challenge").Inc()
+		s.failed(ctx)
 		return PostAttest401JSONResponse{Error: "unknown or expired challenge"}, nil
 	} else if err != nil {
 		return nil, err
@@ -205,6 +231,7 @@ func (s *Server) PostAttest(ctx context.Context, req PostAttestRequestObject) (P
 		s.d.Metrics.AuthFailures.WithLabelValues("attestation", reason).Inc()
 		s.d.Logger.InfoContext(ctx, "attestation rejected", slog.String("app", app.ID),
 			slog.String("key", auth.ShortHash(b.KeyId)), slog.String("reason", reason))
+		s.failed(ctx)
 		return PostAttest401JSONResponse{Error: "attestation rejected: " + reason}, nil
 	}
 
@@ -212,6 +239,7 @@ func (s *Server) PostAttest(ctx context.Context, req PostAttestRequestObject) (P
 		AppID: app.ID, Attested: true, UserID: b.UserId, ReConsent: b.ReConsent, Now: now,
 	}, b.KeyId, att.AppID, att.PublicKey)
 	if errors.Is(err, store.ErrExists) {
+		s.failed(ctx)
 		return PostAttest401JSONResponse{Error: "key already registered"}, nil
 	}
 	if err != nil {
@@ -222,6 +250,9 @@ func (s *Server) PostAttest(ctx context.Context, req PostAttestRequestObject) (P
 
 // PostEvents ingests one batch.
 func (s *Server) PostEvents(ctx context.Context, req PostEventsRequestObject) (PostEventsResponseObject, error) {
+	if retry, ok := s.blocked(ctx); ok {
+		return PostEvents429JSONResponse{rateLimited(retry)}, nil
+	}
 	b := req.Body
 	app, status, err := s.appStatus(ctx, b.AppId, false)
 	switch {
@@ -234,7 +265,7 @@ func (s *Server) PostEvents(ctx context.Context, req PostEventsRequestObject) (P
 	}
 	info := infoFrom(ctx)
 	if info.header.Get(auth.HeaderKeyID) == "" {
-		if retry, ok := s.limited(s.ingestIP, "unattested_ip", info.ip.String()); ok {
+		if retry, ok := s.limited(s.ingestIP, "unattested_ip", info.ipKey); ok {
 			return PostEvents429JSONResponse{rateLimited(retry)}, nil
 		}
 	}
@@ -247,7 +278,7 @@ func (s *Server) PostEvents(ctx context.Context, req PostEventsRequestObject) (P
 			AppVersion: b.Context.AppVersion, Platform: b.Context.Platform, ReConsent: b.ReConsent, Now: now,
 		}, true)
 	}
-	if msg, failed := s.authFailure(err, "assertion"); failed {
+	if msg, failed := s.authFailure(ctx, err, "assertion"); failed {
 		return PostEvents401JSONResponse{Error: msg}, nil
 	} else if err != nil {
 		return nil, err
@@ -270,10 +301,11 @@ func (s *Server) PostEvents(ctx context.Context, req PostEventsRequestObject) (P
 	return PostEvents202JSONResponse(resp), nil
 }
 
-func (s *Server) authFailure(err error, kind string) (string, bool) {
+func (s *Server) authFailure(ctx context.Context, err error, kind string) (string, bool) {
 	if !errors.Is(err, auth.ErrUnauthorized) && !errors.Is(err, auth.ErrUnknown) {
 		return "", false
 	}
+	s.failed(ctx)
 	reason := "unknown_install"
 	if errors.Is(err, auth.ErrUnauthorized) {
 		reason = attest.Reason(err)
@@ -334,7 +366,7 @@ func (s *Server) ingest(ctx context.Context, app store.App, in store.Install, b 
 // PostConsent counts one anonymous consent decision. Unknown apps and
 // rate-limited callers get the same 204, so the endpoint reveals nothing.
 func (s *Server) PostConsent(ctx context.Context, req PostConsentRequestObject) (PostConsentResponseObject, error) {
-	if ok, _ := s.consentIP.Allow(infoFrom(ctx).ip.String()); !ok {
+	if ok, _ := s.consentIP.Allow(infoFrom(ctx).ipKey); !ok {
 		s.d.Metrics.RateLimited.WithLabelValues("consent_ip").Inc()
 		return PostConsent204Response{}, nil
 	}
@@ -348,6 +380,9 @@ func (s *Server) PostConsent(ctx context.Context, req PostConsentRequestObject) 
 
 // PostWithdraw stops collection for the calling install and queues its anonymization.
 func (s *Server) PostWithdraw(ctx context.Context, req PostWithdrawRequestObject) (PostWithdrawResponseObject, error) {
+	if retry, ok := s.blocked(ctx); ok {
+		return PostWithdraw429JSONResponse{rateLimited(retry)}, nil
+	}
 	app, status, err := s.appStatus(ctx, req.Body.AppId, true)
 	if err != nil {
 		return nil, err
@@ -357,15 +392,16 @@ func (s *Server) PostWithdraw(ctx context.Context, req PostWithdrawRequestObject
 	}
 	info := infoFrom(ctx)
 	if info.header.Get(auth.HeaderKeyID) == "" {
-		if retry, ok := s.limited(s.ingestIP, "unattested_ip", info.ip.String()); ok {
+		if retry, ok := s.limited(s.ingestIP, "unattested_ip", info.ipKey); ok {
 			return PostWithdraw429JSONResponse{rateLimited(retry)}, nil
 		}
 	}
 	p, err := s.auth.Authenticate(ctx, app, info.header, info.rawBody)
 	if errors.Is(err, auth.ErrUnknown) {
+		s.failed(ctx)
 		return PostWithdraw410JSONResponse{Error: "unknown install"}, nil
 	}
-	if msg, failed := s.authFailure(err, "assertion"); failed {
+	if msg, failed := s.authFailure(ctx, err, "assertion"); failed {
 		return PostWithdraw401JSONResponse{Error: msg}, nil
 	} else if err != nil {
 		return nil, err

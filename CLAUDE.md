@@ -7,7 +7,7 @@ footfall is a self-hosted, multi-app telemetry server. The binary is `cmd/footfa
 ```sh
 make generate     # regenerate internal/api/openapi.gen.go from api/openapi.yaml
 make build        # static binary in bin/
-make test         # go test -race ./... (Postgres via testcontainers; skipped without Docker)
+make test         # go test -race ./... (Postgres via testcontainers; skipped without Docker, fails in CI)
 make cover
 make lint-build   # install the pinned golangci-lint into bin/
 make lint         # golangci-lint run

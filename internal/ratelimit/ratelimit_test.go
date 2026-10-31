@@ -32,6 +32,23 @@ func TestAllowBurstThenRefill(t *testing.T) {
 	}
 }
 
+func TestPeekDoesNotConsume(t *testing.T) {
+	c := &clock{t: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	l := ratelimit.New(1, c.now)
+	for range 3 {
+		if ok, _ := l.Peek("a"); !ok {
+			t.Fatal("peek on a fresh key must allow")
+		}
+	}
+	if l.Len() != 0 {
+		t.Fatal("peek must not track keys")
+	}
+	l.Allow("a")
+	if ok, wait := l.Peek("a"); ok || wait != time.Hour {
+		t.Fatalf("peek after the burst: ok=%v wait=%v", ok, wait)
+	}
+}
+
 func TestIdleBucketsAreEvicted(t *testing.T) {
 	c := &clock{t: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
 	l := ratelimit.New(10, c.now)

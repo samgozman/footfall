@@ -52,6 +52,21 @@ func (l *Limiter) Allow(key string) (bool, time.Duration) {
 	return false, wait
 }
 
+// Peek reports whether Allow would succeed, without taking a token or tracking key.
+func (l *Limiter) Peek(key string) (bool, time.Duration) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b, ok := l.buckets[key]
+	if !ok {
+		return true, 0
+	}
+	tokens := l.refill(b, l.now())
+	if tokens >= 1 {
+		return true, 0
+	}
+	return false, time.Duration((1 - tokens) / l.perHour * float64(time.Hour))
+}
+
 // Len reports how many keys are tracked.
 func (l *Limiter) Len() int {
 	l.mu.Lock()

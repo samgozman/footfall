@@ -26,7 +26,8 @@ const (
 type requestInfo struct {
 	rawBody []byte
 	header  http.Header
-	ip      netip.Addr
+	// ipKey is the client address used only as an in-memory rate-limit key.
+	ipKey string
 }
 
 type infoKey struct{}
@@ -46,7 +47,7 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 // assertion checks and resolves the client IP. Nothing here is logged or stored.
 func withRequestInfo(trusted []netip.Prefix, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		info := requestInfo{header: r.Header, ip: clientIP(r, trusted)}
+		info := requestInfo{header: r.Header, ipKey: rateKey(clientIP(r, trusted))}
 		if r.Body != nil && r.Method == http.MethodPost {
 			raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 			var tooLarge *http.MaxBytesError
@@ -123,6 +124,15 @@ func clientIP(r *http.Request, trusted []netip.Prefix) netip.Addr {
 		}
 	}
 	return peer
+}
+
+// rateKey groups IPv6 clients by /64, the smallest block one subscriber usually
+// controls, so rotating addresses inside it does not reset the limits.
+func rateKey(a netip.Addr) string {
+	if a.Is6() {
+		return netip.PrefixFrom(a, 64).Masked().String()
+	}
+	return a.String()
 }
 
 type statusRecorder struct {

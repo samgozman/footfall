@@ -1,6 +1,6 @@
 // Package storetest gives each test its own migrated database.
 // It uses FOOTFALL_TEST_DATABASE_URL when set, otherwise one Postgres
-// container per test binary, and skips when Docker is unavailable.
+// container per test binary. Without Docker it skips locally and fails in CI.
 package storetest
 
 import (
@@ -35,7 +35,9 @@ func admin(t *testing.T) string {
 	if u := os.Getenv("FOOTFALL_TEST_DATABASE_URL"); u != "" {
 		return u
 	}
-	testcontainers.SkipIfProviderIsNotHealthy(t)
+	if os.Getenv("CI") == "" {
+		testcontainers.SkipIfProviderIsNotHealthy(t)
+	}
 	once.Do(func() {
 		ctx := context.Background()
 		c, err := postgres.Run(ctx, Image, postgres.WithDatabase("footfall"), postgres.WithUsername("footfall"),

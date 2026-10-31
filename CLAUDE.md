@@ -48,6 +48,7 @@ Request path: metrics → `withRequestInfo` (256 KiB cap, gzip, raw bytes kept f
 - Comments are sparse and explain why, not what. Every `//nolint` names the linter and the reason.
 - Errors are wrapped with context. Sentinels (`store.ErrNotFound`, `auth.ErrUnauthorized`, `attest.Err*`) are checked with `errors.Is`.
 - Tests use plain `testing`, no assertion libraries. HTTP tests go through `httptest` and the generated client, DB tests through `storetest.New(t)`, and tests never use the network. App Attest is tested offline with `attesttest` plus one real-device golden vector in `internal/attest/testdata`.
+- Pin every third-party dependency to something immutable, with the human version next to it: GitHub Actions by commit SHA plus `# vX.Y.Z`, container images (Dockerfile `FROM` and `syntax`, compose, `storetest.Image`, BuildKit, the reaper pre-pull in CI) as `name:tag@sha256:...`, Go modules through `go.mod` and `go.sum`, and tools through `go install`/`go tool` so the checksum database verifies them. Update a pin by changing the digest and the version together.
 - Every change ends green on `make lint test`.
 
 ## Privacy rules (enforced in code and review)

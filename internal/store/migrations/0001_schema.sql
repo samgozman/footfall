@@ -65,9 +65,18 @@ create table pending_withdrawals (
 
 create table ingest_batches (
   app_id text not null,
+  install_id text not null,
   batch_id text not null,
   received_at timestamptz not null,
-  primary key (app_id, batch_id)
+  primary key (app_id, install_id, batch_id)
+);
+create index ingest_batches_install on ingest_batches (install_id);
+
+-- SHA-256 of identifiers of withdrawn installs, so a late or retrying client
+-- keeps getting 410 instead of silently enrolling again. Not linked to any data.
+create table withdrawn_identities (
+  hash bytea primary key,
+  created_at timestamptz not null
 );
 create index ingest_batches_received_at on ingest_batches (received_at);
 

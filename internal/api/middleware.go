@@ -20,7 +20,11 @@ import (
 
 const (
 	maxBodyBytes     = 256 << 10
-	maxInflatedBytes = 1 << 20
+	maxInflatedBytes = 512 << 10
+	// A decoded body can take many times its size in memory (validator and binder
+	// each build their own tree), so cap how many are processed at once.
+	maxInflight = 32
+	queueWait   = 5 * time.Second
 )
 
 type requestInfo struct {
@@ -46,9 +50,23 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 // withRequestInfo caps and inflates the body, keeps the bytes as sent for
 // assertion checks and resolves the client IP. Nothing here is logged or stored.
 func withRequestInfo(trusted []netip.Prefix, next http.Handler) http.Handler {
+	slots := make(chan struct{}, maxInflight)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		info := requestInfo{header: r.Header, ipKey: rateKey(clientIP(r, trusted))}
 		if r.Body != nil && r.Method == http.MethodPost {
+			wait := time.NewTimer(queueWait)
+			select {
+			case slots <- struct{}{}:
+				wait.Stop()
+				defer func() { <-slots }()
+			case <-wait.C:
+				w.Header().Set("Retry-After", "5")
+				writeError(w, http.StatusServiceUnavailable, "busy")
+				return
+			case <-r.Context().Done():
+				wait.Stop()
+				return
+			}
 			raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 			var tooLarge *http.MaxBytesError
 			if errors.As(err, &tooLarge) {

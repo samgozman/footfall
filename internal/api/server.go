@@ -11,6 +11,8 @@ import (
 	"net/netip"
 	"time"
 
+	"github.com/getkin/kin-openapi/openapi3"
+	"github.com/getkin/kin-openapi/openapi3filter"
 	nethttpmiddleware "github.com/oapi-codegen/nethttp-middleware"
 
 	"github.com/samgozman/footfall/internal/attest"
@@ -31,10 +33,12 @@ type Limits struct {
 	Consent           int
 	// Failures caps unknown apps, unknown installs and failed authentication per client IP.
 	Failures int
+	// Enrolments caps new unattested installs and attestation challenges across all clients.
+	Enrolments int
 }
 
 // DefaultLimits are the production rate limits.
-var DefaultLimits = Limits{AttestedInstall: 60, UnattestedInstall: 12, IP: 30, Consent: 10, Failures: 30}
+var DefaultLimits = Limits{AttestedInstall: 60, UnattestedInstall: 12, IP: 30, Consent: 10, Failures: 30, Enrolments: 2000}
 
 // Deps are the server's collaborators.
 type Deps struct {
@@ -57,6 +61,7 @@ type Server struct {
 	ingestIP   *ratelimit.Limiter
 	consentIP  *ratelimit.Limiter
 	failIP     *ratelimit.Limiter
+	enrol      *ratelimit.Limiter
 }
 
 var _ StrictServerInterface = (*Server)(nil)
@@ -78,6 +83,7 @@ func NewHandler(d Deps) (http.Handler, error) {
 		ingestIP:   ratelimit.New(d.Limits.IP, d.Now),
 		consentIP:  ratelimit.New(d.Limits.Consent, d.Now),
 		failIP:     ratelimit.New(d.Limits.Failures, d.Now),
+		enrol:      ratelimit.New(d.Limits.Enrolments, d.Now),
 	}
 
 	spec, err := GetSwagger()
@@ -87,6 +93,10 @@ func NewHandler(d Deps) (http.Handler, error) {
 	spec.Servers = nil
 	validator := nethttpmiddleware.OapiRequestValidatorWithOptions(spec, &nethttpmiddleware.Options{
 		SilenceServersWarning: true,
+		// Validation errors go back to the caller; keep them to the reason, without echoing the input.
+		Options: openapi3filter.Options{
+			SchemaValidationOptions: []openapi3.SchemaValidationOption{openapi3.DisableSchemaErrorDetails()},
+		},
 		ErrorHandlerWithOpts: func(_ context.Context, err error, w http.ResponseWriter, _ *http.Request, o nethttpmiddleware.ErrorHandlerOpts) {
 			writeError(w, o.StatusCode, err.Error())
 		},
@@ -182,6 +192,9 @@ func (s *Server) PostAttestChallenge(ctx context.Context, req PostAttestChalleng
 	case len(app.AttestEnvs) == 0:
 		return PostAttestChallenge400JSONResponse{ErrorJSONResponse{Error: "app does not accept App Attest"}}, nil
 	}
+	if retry, ok := s.limited(s.enrol, "enrolments", "all"); ok {
+		return PostAttestChallenge429JSONResponse{rateLimited(retry)}, nil
+	}
 	challenge := make([]byte, 32)
 	_, _ = rand.Read(challenge)
 	expires := s.d.Now().Add(challengeTTL)
@@ -272,7 +285,13 @@ func (s *Server) PostEvents(ctx context.Context, req PostEventsRequestObject) (P
 
 	now := s.d.Now()
 	p, err := s.auth.Authenticate(ctx, app, info.header, info.rawBody)
+	if errors.Is(err, auth.ErrWithdrawn) {
+		return PostEvents410JSONResponse{Error: "install withdrawn"}, nil
+	}
 	if errors.Is(err, auth.ErrUnknown) && p.ClientInstallHash != nil {
+		if retry, ok := s.limited(s.enrol, "enrolments", "all"); ok {
+			return PostEvents429JSONResponse{rateLimited(retry)}, nil
+		}
 		p.Install, err = s.d.Store.UnattestedInstall(ctx, store.NewInstall{
 			AppID: app.ID, ClientInstallHash: p.ClientInstallHash, UserID: b.UserId,
 			AppVersion: b.Context.AppVersion, Platform: b.Context.Platform, ReConsent: b.ReConsent, Now: now,
@@ -295,6 +314,9 @@ func (s *Server) PostEvents(ctx context.Context, req PostEventsRequestObject) (P
 	}
 
 	resp, err := s.ingest(ctx, app, p.Install, b, now)
+	if errors.Is(err, store.ErrWithdrawn) {
+		return PostEvents410JSONResponse{Error: "install withdrawn"}, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -397,6 +419,9 @@ func (s *Server) PostWithdraw(ctx context.Context, req PostWithdrawRequestObject
 		}
 	}
 	p, err := s.auth.Authenticate(ctx, app, info.header, info.rawBody)
+	if errors.Is(err, auth.ErrWithdrawn) {
+		return PostWithdraw410JSONResponse{Error: "install withdrawn"}, nil
+	}
 	if errors.Is(err, auth.ErrUnknown) {
 		s.failed(ctx)
 		return PostWithdraw410JSONResponse{Error: "unknown install"}, nil

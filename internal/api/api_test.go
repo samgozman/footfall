@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samgozman/footfall/internal/anonymize"
 	"github.com/samgozman/footfall/internal/api"
 	"github.com/samgozman/footfall/internal/attest"
 	"github.com/samgozman/footfall/internal/attest/attesttest"
@@ -57,7 +58,7 @@ func newEnv(t *testing.T, limits api.Limits) *env {
 	return &env{t: t, store: s, ca: ca, client: c, url: srv.URL}
 }
 
-var roomy = api.Limits{AttestedInstall: 100, UnattestedInstall: 100, IP: 100, Consent: 100, Failures: 100}
+var roomy = api.Limits{AttestedInstall: 100, UnattestedInstall: 100, IP: 100, Consent: 100, Failures: 100, Enrolments: 100}
 
 func (e *env) addApp(id string, mut func(*store.App)) {
 	e.t.Helper()
@@ -258,7 +259,7 @@ func TestAttestationRejected(t *testing.T) {
 }
 
 func TestUnattestedFlow(t *testing.T) {
-	e := newEnv(t, api.Limits{AttestedInstall: 100, UnattestedInstall: 2, IP: 100, Consent: 100, Failures: 100})
+	e := newEnv(t, api.Limits{AttestedInstall: 100, UnattestedInstall: 2, IP: 100, Consent: 100, Failures: 100, Enrolments: 100})
 	e.addApp("recurred", nil)
 	e.addApp("strict", func(a *store.App) { a.AllowUnattested = false })
 	h := map[string]string{"Footfall-Install": "6F9619FF-8B86-D011-B42D-00C04FC964FF"}
@@ -336,7 +337,7 @@ func TestStrictEvents(t *testing.T) {
 }
 
 func TestConsent(t *testing.T) {
-	e := newEnv(t, api.Limits{AttestedInstall: 100, UnattestedInstall: 100, IP: 100, Consent: 3, Failures: 100})
+	e := newEnv(t, api.Limits{AttestedInstall: 100, UnattestedInstall: 100, IP: 100, Consent: 3, Failures: 100, Enrolments: 100})
 	e.addApp("recurred", nil)
 	send := func(appID, decision string) int {
 		body := fmt.Sprintf(`{"app_id":%q,"decision":%q,"app_version":"1.8.0","platform":"ios"}`, appID, decision)
@@ -418,7 +419,7 @@ func TestGeneratedClientWithHeaders(t *testing.T) {
 }
 
 func TestFailureBudget(t *testing.T) {
-	e := newEnv(t, api.Limits{AttestedInstall: 100, UnattestedInstall: 100, IP: 100, Consent: 100, Failures: 2})
+	e := newEnv(t, api.Limits{AttestedInstall: 100, UnattestedInstall: 100, IP: 100, Consent: 100, Failures: 2, Enrolments: 100})
 	e.addApp("recurred", nil)
 	stranger := attesttest.NewDevice(t, team+"."+bundle)
 	body := batchJSON(t, "recurred", "b1")
@@ -432,5 +433,88 @@ func TestFailureBudget(t *testing.T) {
 	r := e.post("/v1/events", body, h)
 	if r.StatusCode != http.StatusTooManyRequests || r.Header.Get("Retry-After") == "" {
 		t.Fatalf("after two failures even a valid request is refused: %d", r.StatusCode)
+	}
+}
+
+func TestWithdrawnIdentityStaysGoneAfterAnonymization(t *testing.T) {
+	e := newEnv(t, roomy)
+	e.addApp("recurred", nil)
+	ctx := context.Background()
+	dev, attestedID := e.attest("recurred")
+	h := map[string]string{"Footfall-Install": "6F9619FF-8B86-D011-B42D-00C04FC964FF"}
+	if r := e.post("/v1/events", batchJSON(t, "recurred", "b1"), h); r.StatusCode != http.StatusAccepted {
+		t.Fatalf("unattested batch: %d", r.StatusCode)
+	}
+	withdraw := []byte(`{"app_id":"recurred"}`)
+	if r := e.post("/v1/withdraw", withdraw, h); r.StatusCode != http.StatusNoContent {
+		t.Fatalf("withdraw unattested: %d", r.StatusCode)
+	}
+	if r := e.post("/v1/withdraw", withdraw, signed(t, dev, withdraw)); r.StatusCode != http.StatusNoContent {
+		t.Fatalf("withdraw attested: %d", r.StatusCode)
+	}
+
+	var unattestedID string
+	if err := e.store.Pool().QueryRow(ctx, "select id from installs where not attested").Scan(&unattestedID); err != nil {
+		t.Fatal(err)
+	}
+	a := anonymize.Anonymizer{Pool: e.store.Pool()}
+	for _, id := range []string{attestedID, unattestedID} {
+		if err := a.Install(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if r := e.post("/v1/events", batchJSON(t, "recurred", "b2"), h); r.StatusCode != http.StatusGone {
+		t.Errorf("unattested events after anonymization: %d", r.StatusCode)
+	}
+	braced := map[string]string{"Footfall-Install": "{6f9619ff-8b86-d011-b42d-00c04fc964ff}"}
+	if r := e.post("/v1/events", batchJSON(t, "recurred", "b3"), braced); r.StatusCode != http.StatusGone && r.StatusCode != http.StatusBadRequest {
+		t.Errorf("another spelling of the same UUID must not enrol again: %d", r.StatusCode)
+	}
+	late := batchJSON(t, "recurred", "b4")
+	if r := e.post("/v1/events", late, signed(t, dev, late)); r.StatusCode != http.StatusGone {
+		t.Errorf("attested events after anonymization: %d", r.StatusCode)
+	}
+	if r := e.post("/v1/withdraw", withdraw, h); r.StatusCode != http.StatusGone {
+		t.Errorf("withdraw after anonymization: %d", r.StatusCode)
+	}
+	if n := e.count("select count(*) from installs"); n != 0 {
+		t.Errorf("installs re-created: %d", n)
+	}
+}
+
+func TestBatchIDsAreScopedToTheInstall(t *testing.T) {
+	e := newEnv(t, roomy)
+	e.addApp("recurred", nil)
+	for _, id := range []string{"6F9619FF-8B86-D011-B42D-00C04FC964FF", "11111111-2222-3333-4444-555555555555"} {
+		got := decode[api.BatchResponse](t, e.post("/v1/events", batchJSON(t, "recurred", "same"),
+			map[string]string{"Footfall-Install": id}))
+		if got.DuplicateBatch || got.Accepted != 1 {
+			t.Errorf("install %s: %+v", id, got)
+		}
+	}
+}
+
+func TestValidationErrorsDoNotEchoInput(t *testing.T) {
+	e := newEnv(t, roomy)
+	r := e.post("/v1/consent", []byte(`{"app_id":"recurred","decision":"maybe-secret-value","app_version":"1","platform":"ios"}`), nil)
+	b, _ := io.ReadAll(r.Body)
+	if r.StatusCode != http.StatusBadRequest || strings.Contains(string(b), "maybe-secret-value") {
+		t.Errorf("validation error: %d %s", r.StatusCode, b)
+	}
+}
+
+func TestEnrolmentCap(t *testing.T) {
+	e := newEnv(t, api.Limits{AttestedInstall: 100, UnattestedInstall: 100, IP: 100, Consent: 100, Failures: 100, Enrolments: 2})
+	e.addApp("recurred", nil)
+	codes := []int{}
+	for _, id := range []string{"11111111-2222-3333-4444-000000000001", "11111111-2222-3333-4444-000000000002", "11111111-2222-3333-4444-000000000003"} {
+		codes = append(codes, e.post("/v1/events", batchJSON(t, "recurred", "b"), map[string]string{"Footfall-Install": id}).StatusCode)
+	}
+	if codes[0] != http.StatusAccepted || codes[1] != http.StatusAccepted || codes[2] != http.StatusTooManyRequests {
+		t.Errorf("enrolment cap: %v", codes)
+	}
+	if r := e.post("/v1/events", batchJSON(t, "recurred", "b2"), map[string]string{"Footfall-Install": "11111111-2222-3333-4444-000000000001"}); r.StatusCode != http.StatusAccepted {
+		t.Errorf("an enrolled install must not be affected: %d", r.StatusCode)
 	}
 }

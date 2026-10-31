@@ -61,7 +61,10 @@ var eventColumns = []string{
 	"attested", "props",
 }
 
-// WriteBatch stores a batch once. A batch id seen before returns duplicate=true and writes nothing.
+// WriteBatch stores a batch once per install. A batch id seen before returns
+// duplicate=true and writes nothing. ErrWithdrawn means the install was withdrawn
+// or anonymized meanwhile; the install row stays locked until commit so a
+// concurrent anonymization cannot leave linked events behind.
 func (s *Store) WriteBatch(ctx context.Context, b Batch) (duplicate bool, err error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -69,8 +72,19 @@ func (s *Store) WriteBatch(ctx context.Context, b Batch) (duplicate bool, err er
 	}
 	defer errs.Rollback(ctx, &err, tx)
 
-	tag, err := tx.Exec(ctx, `insert into ingest_batches (app_id, batch_id, received_at) values ($1, $2, $3)
-		on conflict do nothing`, b.AppID, b.BatchID, b.ReceivedAt)
+	tag, err := tx.Exec(ctx, `update installs set last_seen = greatest(last_seen, $2),
+		last_app_version = $3, first_app_version = coalesce(first_app_version, $3),
+		platform = coalesce($4, platform), user_id = coalesce($5, user_id)
+		where id = $1 and withdrawn_at is null`,
+		b.InstallID, b.ReceivedAt, nullable(b.AppVersion), nullable(b.Platform), nullable(b.UserID))
+	if err != nil {
+		return false, fmt.Errorf("touch install: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return false, ErrWithdrawn
+	}
+	tag, err = tx.Exec(ctx, `insert into ingest_batches (app_id, install_id, batch_id, received_at)
+		values ($1, $2, $3, $4) on conflict do nothing`, b.AppID, b.InstallID, b.BatchID, b.ReceivedAt)
 	if err != nil {
 		return false, fmt.Errorf("record batch: %w", err)
 	}
@@ -79,13 +93,6 @@ func (s *Store) WriteBatch(ctx context.Context, b Batch) (duplicate bool, err er
 	}
 	if err := copyEvents(ctx, tx, b); err != nil {
 		return false, err
-	}
-	_, err = tx.Exec(ctx, `update installs set last_seen = greatest(last_seen, $2),
-		last_app_version = $3, first_app_version = coalesce(first_app_version, $3),
-		platform = coalesce($4, platform), user_id = coalesce($5, user_id) where id = $1`,
-		b.InstallID, b.ReceivedAt, nullable(b.AppVersion), nullable(b.Platform), nullable(b.UserID))
-	if err != nil {
-		return false, fmt.Errorf("touch install: %w", err)
 	}
 	if err := upsertSnapshots(ctx, tx, b); err != nil {
 		return false, err
@@ -151,30 +158,43 @@ func (s *Store) DeleteOldBatches(ctx context.Context, cutoff time.Time) (int64, 
 
 const activityDay = "((case when ts_suspect then received_at else ts end) at time zone 'UTC')::date"
 
-// RefreshRollups recomputes daily_active and daily_event_counts for days in [from, to].
-func (s *Store) RefreshRollups(ctx context.Context, from, to time.Time) (err error) {
+// RefreshRollups recomputes daily_active and daily_event_counts for every day in
+// [from, to] and for every older day that received events since receivedSince,
+// so events that arrive late are still counted.
+func (s *Store) RefreshRollups(ctx context.Context, from, to, receivedSince time.Time) (err error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer errs.Rollback(ctx, &err, tx)
-	f, t := from.UTC().Format(time.DateOnly), to.UTC().Format(time.DateOnly)
-	scan := from.UTC().AddDate(0, 0, -2)
+
+	rows, err := tx.Query(ctx, `select distinct `+activityDay+` from events where received_at >= $3
+		union select d::date from generate_series($1::date, $2::date, interval '1 day') as d order by 1`,
+		from.UTC().Format(time.DateOnly), to.UTC().Format(time.DateOnly), receivedSince)
+	if err != nil {
+		return fmt.Errorf("rollup days: %w", err)
+	}
+	days, err := pgx.CollectRows(rows, pgx.RowTo[time.Time])
+	if err != nil || len(days) == 0 {
+		return err
+	}
+	// An event counted on day D was received no earlier than a day before D (see ingest.futureTolerance).
+	scan := days[0].AddDate(0, 0, -2)
 	stmts := []string{
-		"delete from daily_active where day between $1 and $2",
-		"delete from daily_event_counts where day between $1 and $2",
+		"delete from daily_active where day = any($1::date[])",
+		"delete from daily_event_counts where day = any($1::date[])",
 		`insert into daily_active (app_id, day, platform, app_version, installs, attested_installs)
 		select app_id, ` + activityDay + ` as day, coalesce(platform, ''), coalesce(app_version, ''),
 			count(distinct install_id), count(distinct install_id) filter (where attested)
-		from events where received_at >= $3 and ` + activityDay + ` between $1 and $2
+		from events where received_at >= $2 and ` + activityDay + ` = any($1::date[])
 		group by 1, 2, 3, 4`,
 		`insert into daily_event_counts (app_id, day, name, events, installs)
 		select app_id, ` + activityDay + ` as day, name, count(*), count(distinct install_id)
-		from events where received_at >= $3 and ` + activityDay + ` between $1 and $2
+		from events where received_at >= $2 and ` + activityDay + ` = any($1::date[])
 		group by 1, 2, 3`,
 	}
 	for i, q := range stmts {
-		args := []any{f, t}
+		args := []any{days}
 		if i >= 2 {
 			args = append(args, scan)
 		}

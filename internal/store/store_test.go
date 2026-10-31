@@ -167,10 +167,10 @@ func TestBatchesAndRollups(t *testing.T) {
 			t.Fatalf("write %d: duplicate=%v err=%v", i, dup, err)
 		}
 	}
-	if err := s.RefreshRollups(ctx, now.AddDate(0, 0, -3), now); err != nil {
+	if err := s.RefreshRollups(ctx, now.AddDate(0, 0, -3), now, now.Add(-48*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RefreshRollups(ctx, now.AddDate(0, 0, -3), now); err != nil {
+	if err := s.RefreshRollups(ctx, now.AddDate(0, 0, -3), now, now.Add(-48*time.Hour)); err != nil {
 		t.Fatalf("rollups must be re-runnable: %v", err)
 	}
 	var installs, events int
@@ -254,5 +254,62 @@ func TestSessionAndFlowViews(t *testing.T) {
 	want := []string{"subscription.create/completed/", "price_history.add/open/f1"}
 	if len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
 		t.Errorf("v_flows = %v, want %v", got, want)
+	}
+}
+
+func TestWriteBatchRefusesWithdrawnInstalls(t *testing.T) {
+	s := storetest.New(t)
+	ctx := context.Background()
+	newApp(t, s, "recurred")
+	now := time.Now().UTC()
+	in, err := s.UnattestedInstall(ctx, store.NewInstall{AppID: "recurred", ClientInstallHash: []byte("h"), Now: now}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Withdraw(ctx, in, now); err != nil {
+		t.Fatal(err)
+	}
+	b := store.Batch{
+		AppID: "recurred", BatchID: "b1", InstallID: in.ID, ReceivedAt: now,
+		Events: []store.EventRow{{EventID: "e1", Name: "app.open", TS: now}},
+	}
+	if _, err := s.WriteBatch(ctx, b); !errors.Is(err, store.ErrWithdrawn) {
+		t.Fatalf("withdrawn install: %v", err)
+	}
+	b.InstallID = "01JUNKNOWN0000000000000000"
+	if _, err := s.WriteBatch(ctx, b); !errors.Is(err, store.ErrWithdrawn) {
+		t.Fatalf("vanished install: %v", err)
+	}
+	var n int
+	if err := s.Pool().QueryRow(ctx, "select count(*) from events").Scan(&n); err != nil || n != 0 {
+		t.Fatalf("events written: %d %v", n, err)
+	}
+}
+
+func TestRollupsCountLateEvents(t *testing.T) {
+	s := storetest.New(t)
+	ctx := context.Background()
+	newApp(t, s, "recurred")
+	now := time.Now().UTC()
+	in, err := s.UnattestedInstall(ctx, store.NewInstall{AppID: "recurred", ClientInstallHash: []byte("h"), Now: now}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tenDaysAgo := now.AddDate(0, 0, -10)
+	_, err = s.WriteBatch(ctx, store.Batch{
+		AppID: "recurred", BatchID: "late", InstallID: in.ID, ReceivedAt: now,
+		Events: []store.EventRow{{EventID: "e1", Name: "app.open", TS: tenDaysAgo}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RefreshRollups(ctx, now.AddDate(0, 0, -3), now, now.Add(-48*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	err = s.Pool().QueryRow(ctx, "select coalesce(sum(events), 0) from daily_event_counts where day = $1::date",
+		tenDaysAgo.Format(time.DateOnly)).Scan(&n)
+	if err != nil || n != 1 {
+		t.Fatalf("late event not rolled up: %d %v", n, err)
 	}
 }

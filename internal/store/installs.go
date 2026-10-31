@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"time"
@@ -11,8 +12,11 @@ import (
 	"github.com/samgozman/footfall/internal/errs"
 )
 
-// ErrStaleCounter is returned when another request already stored a newer counter.
-var ErrStaleCounter = errors.New("assertion counter already used")
+// Install state errors.
+var (
+	ErrStaleCounter = errors.New("assertion counter already used")
+	ErrWithdrawn    = errors.New("install withdrawn")
+)
 
 // Install is the identity events are recorded under.
 type Install struct {
@@ -177,4 +181,17 @@ func (s *Store) CountConsent(ctx context.Context, appID, decision, appVersion, p
 		on conflict (app_id, day, decision, app_version, platform) do update set count = consent_daily.count + 1`,
 		appID, now.UTC().Format(time.DateOnly), decision, appVersion, platform)
 	return err
+}
+
+// TombstoneHash is the stored form of a withdrawn identifier (key id or client install hash).
+func TombstoneHash(kind string, id []byte) []byte {
+	h := sha256.Sum256(append([]byte(kind+":"), id...))
+	return h[:]
+}
+
+// IsWithdrawnIdentity reports whether an identifier belonged to an install anonymized after withdrawal.
+func (s *Store) IsWithdrawnIdentity(ctx context.Context, hash []byte) (bool, error) {
+	var found bool
+	err := s.pool.QueryRow(ctx, "select exists(select 1 from withdrawn_identities where hash = $1)", hash).Scan(&found)
+	return found, err
 }

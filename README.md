@@ -69,7 +69,8 @@ Batch responses carry `config.enabled`. It is the per-app kill switch and also t
 
 - `401`: the assertion failed. Re-attest after repeated 401s.
 - `410`: the app is disabled or the install was withdrawn. Stop sending and wipe the local identity.
-- `429`: rate limited. Honour `Retry-After`.
+- `429`: rate limited. Honour `Retry-After`. Limits apply per install, per client IP (per /64 for IPv6), to failed requests per IP, and to new enrolments overall.
+- `503`: the server is busy. Retry later.
 
 ### Client obligations
 
@@ -77,11 +78,12 @@ The Swift client package is built from these rules:
 
 1. Send nothing before the user opts in, except the single `/v1/consent` call that reports their decision.
 2. Attest once: `generateKey`, then `attestKey(keyId, clientDataHash: SHA256(challenge))`.
-3. Sign every request: send `Footfall-Key-Id` (base64) and `Footfall-Assertion` (base64 CBOR from `generateAssertion(keyId, clientDataHash: SHA256(body bytes as sent))`).
+3. Sign every request: send `Footfall-Key-Id` (base64) and `Footfall-Assertion` (base64 CBOR from `generateAssertion(keyId, clientDataHash: SHA256(body bytes as sent))`). Send signed requests one at a time. The server only accepts assertion counters that increase, so a request that overtakes a later-signed one gets 401.
 4. If the device can't attest (Simulator, some Macs, extensions), send `Footfall-Install: <random UUID>` instead.
 5. Never send user content. Event and screen names are code identifiers. Property values are numbers, booleans, enum-like strings (64 characters or fewer, `[A-Za-z0-9_.:+/-]`) or short string lists. Bucket counts on the device.
 6. Send `app.snapshot` (bucketed product state) and `app.location` (`storefront`, `region`, `time_zone`, `device_language`, `app_language`, `base_currency`, `locale_currency`, `currencies`) once a day.
-7. When the user withdraws, call `/v1/withdraw`, then delete the key, the install id and the queue. If they opt in again later, send `re_consent: true`.
+7. Use a fresh ULID or UUID for every `batch_id`. A retried batch is recognised per install and stored once.
+8. When the user withdraws, call `/v1/withdraw`, then delete the key, the install id and the queue. After withdrawal, that key or install id keeps getting 410, even after the data is anonymized. If the user opts in again later, create a new identity and send `re_consent: true`.
 
 ## Deploying
 

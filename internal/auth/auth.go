@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/samgozman/footfall/internal/attest"
 	"github.com/samgozman/footfall/internal/store"
 )
@@ -26,6 +28,7 @@ const (
 var (
 	ErrUnauthorized = errors.New("unauthorized")
 	ErrUnknown      = errors.New("unknown install")
+	ErrWithdrawn    = errors.New("install withdrawn")
 )
 
 // Principal is the authenticated caller.
@@ -45,6 +48,20 @@ type Store interface {
 	KeyByID(ctx context.Context, keyID []byte) (store.AttestKey, error)
 	AdvanceCounter(ctx context.Context, keyID []byte, counter uint32, now time.Time) error
 	UnattestedInstall(ctx context.Context, n store.NewInstall, create bool) (store.Install, error)
+	IsWithdrawnIdentity(ctx context.Context, hash []byte) (bool, error)
+}
+
+// unknownOrWithdrawn tells an identifier the server never saw from one whose install was withdrawn and anonymized.
+func unknownOrWithdrawn(ctx context.Context, s Store, kind string, id []byte) error {
+	gone, err := s.IsWithdrawnIdentity(ctx, store.TombstoneHash(kind, id))
+	switch {
+	case err != nil:
+		return err
+	case gone:
+		return ErrWithdrawn
+	default:
+		return ErrUnknown
+	}
 }
 
 // Chain picks App Attest when a key id is present and the unattested path otherwise.
@@ -79,7 +96,7 @@ func (a AppAttest) Authenticate(ctx context.Context, app store.App, h http.Heade
 	}
 	key, err := a.Store.KeyByID(ctx, keyID)
 	if errors.Is(err, store.ErrNotFound) {
-		return Principal{}, ErrUnknown
+		return Principal{}, unknownOrWithdrawn(ctx, a.Store, "key", keyID)
 	}
 	if err != nil {
 		return Principal{}, err
@@ -105,8 +122,6 @@ func (a AppAttest) Authenticate(ctx context.Context, app store.App, h http.Heade
 	return Principal{Install: key.Install}, nil
 }
 
-const nilUUID = "00000000-0000-0000-0000-000000000000"
-
 // Unattested maps a random client UUID to an install, for devices that cannot attest.
 type Unattested struct {
 	Store Store
@@ -117,14 +132,14 @@ func (u Unattested) Authenticate(ctx context.Context, app store.App, h http.Head
 	if !app.AllowUnattested {
 		return Principal{}, fmt.Errorf("%w: app requires App Attest", ErrUnauthorized)
 	}
-	raw := strings.ToLower(strings.TrimSpace(h.Get(HeaderInstall)))
-	if raw == "" || raw == nilUUID {
-		return Principal{}, fmt.Errorf("%w: no install id", ErrUnauthorized)
+	id, err := uuid.Parse(strings.TrimSpace(h.Get(HeaderInstall)))
+	if err != nil || id == uuid.Nil {
+		return Principal{}, fmt.Errorf("%w: install id is not a UUID", ErrUnauthorized)
 	}
-	p := Principal{ClientInstallHash: ClientInstallHash(app.ID, raw)}
+	p := Principal{ClientInstallHash: ClientInstallHash(app.ID, id.String())}
 	in, err := u.Store.UnattestedInstall(ctx, store.NewInstall{ClientInstallHash: p.ClientInstallHash}, false)
 	if errors.Is(err, store.ErrNotFound) {
-		return p, ErrUnknown
+		return p, unknownOrWithdrawn(ctx, u.Store, "install", p.ClientInstallHash)
 	}
 	if err != nil {
 		return Principal{}, err
@@ -136,7 +151,7 @@ func (u Unattested) Authenticate(ctx context.Context, app store.App, h http.Head
 	return p, nil
 }
 
-// ClientInstallHash is what the server stores instead of the client UUID.
+// ClientInstallHash is what the server stores instead of the client UUID (canonical lowercase form).
 func ClientInstallHash(appID, clientUUID string) []byte {
 	h := sha256.Sum256([]byte(appID + ":" + strings.ToLower(clientUUID)))
 	return h[:]

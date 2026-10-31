@@ -173,3 +173,26 @@ func TestInstallBeforeKeepsRecentData(t *testing.T) {
 		t.Errorf("old linked=%d new linked=%d installs=%d observations=%d", oldLinked, newLinked, installs, obs)
 	}
 }
+
+func TestInstallCleansEventsOfAVanishedInstall(t *testing.T) {
+	sd := setup(t)
+	ctx := context.Background()
+	id := sd.install("ghost", "user-ghost", "Europe/Berlin", "DEU", "de", "EUR", sd.now)
+	for _, q := range []string{
+		"delete from location_observations where install_id = $1",
+		"delete from install_profile where install_id = $1", "delete from ingest_batches where install_id = $1",
+		"delete from installs where id = $1",
+	} {
+		if _, err := sd.s.Pool().Exec(ctx, q, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := (anonymize.Anonymizer{Pool: sd.s.Pool()}).Install(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	for _, needle := range []string{id, "user-ghost"} {
+		if hits := leftovers(t, sd.s, needle); len(hits) > 0 {
+			t.Errorf("%q still present in %s", needle, strings.Join(hits, ", "))
+		}
+	}
+}

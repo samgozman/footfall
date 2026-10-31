@@ -14,6 +14,7 @@ import (
 
 	"github.com/samgozman/footfall/internal/errs"
 	"github.com/samgozman/footfall/internal/geo"
+	"github.com/samgozman/footfall/internal/store"
 )
 
 // Props removed from app.location events; storefront and region are generalized instead.
@@ -42,9 +43,12 @@ func (a Anonymizer) run(ctx context.Context, installID string, cutoff *time.Time
 	}
 	defer errs.Rollback(ctx, &err, tx)
 
+	// Locking the install first makes a concurrent WriteBatch wait, then see the install gone.
 	var appID string
-	err = tx.QueryRow(ctx, `select app_id from installs where id = $1
-		union all select app_id from pending_withdrawals where install_id = $1 limit 1`, installID).Scan(&appID)
+	err = tx.QueryRow(ctx, `select app_id from installs where id = $1 for update`, installID).Scan(&appID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = tx.QueryRow(ctx, `select app_id from events where install_id = $1 limit 1`, installID).Scan(&appID)
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -83,6 +87,11 @@ func (a Anonymizer) run(ctx context.Context, installID string, cutoff *time.Time
 	if err != nil {
 		return fmt.Errorf("anonymize events: %w", err)
 	}
+	if cutoff == nil {
+		if err := tombstone(ctx, tx, installID); err != nil {
+			return err
+		}
+	}
 	if err := deleteRows(ctx, tx, installID, cutoff); err != nil {
 		return err
 	}
@@ -98,11 +107,39 @@ func deleteRows(ctx context.Context, tx pgx.Tx, installID string, cutoff *time.T
 		"delete from location_observations where install_id = $1",
 		"delete from install_profile where install_id = $1",
 		"delete from attest_keys where install_id = $1",
+		"delete from ingest_batches where install_id = $1",
 		"delete from pending_withdrawals where install_id = $1",
 		"delete from installs where id = $1",
 	} {
 		if _, err := tx.Exec(ctx, q, installID); err != nil {
 			return fmt.Errorf("%s: %w", q, err)
+		}
+	}
+	return nil
+}
+
+// tombstone remembers the identifiers of a withdrawn install as hashes, so a
+// retrying client gets 410 rather than enrolling again under the same identity.
+func tombstone(ctx context.Context, tx pgx.Tx, installID string) error {
+	var withdrawn bool
+	var clientHash, keyID []byte
+	err := tx.QueryRow(ctx, `select i.withdrawn_at is not null, i.client_install_hash, k.key_id
+		from installs i left join attest_keys k on k.install_id = i.id where i.id = $1`, installID).
+		Scan(&withdrawn, &clientHash, &keyID)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !withdrawn) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("load identifiers: %w", err)
+	}
+	for kind, id := range map[string][]byte{"install": clientHash, "key": keyID} {
+		if len(id) == 0 {
+			continue
+		}
+		_, err := tx.Exec(ctx, `insert into withdrawn_identities (hash, created_at) values ($1, now())
+			on conflict do nothing`, store.TombstoneHash(kind, id))
+		if err != nil {
+			return fmt.Errorf("tombstone: %w", err)
 		}
 	}
 	return nil

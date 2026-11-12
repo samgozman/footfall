@@ -1,0 +1,20 @@
+# Local development only: `make dev` starts this Postgres and runs the server against it.
+services:
+  postgres:
+    image: postgres:18-alpine@sha256:10a5c69a83035ab5239f5620d708520e8b28f5aa1f2b20143e6024532edadfb5
+    environment:
+      POSTGRES_USER: footfall
+      POSTGRES_PASSWORD: footfall
+      POSTGRES_DB: footfall
+    ports:
+      - "5432:5432"
+    volumes:
+      - footfall-pg:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U footfall"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  footfall-pg:

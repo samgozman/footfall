@@ -1,0 +1,299 @@
+openapi: 3.0.3
+info:
+  title: footfall
+  version: 1.0.0
+  description: Self-hosted, multi-app product telemetry ingest.
+servers:
+  - url: /
+paths:
+  /healthz:
+    get:
+      operationId: getHealthz
+      responses:
+        "204":
+          description: The database answers.
+        "503":
+          description: The database does not answer.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /v1/attest/challenge:
+    post:
+      operationId: postAttestChallenge
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChallengeRequest" }
+      responses:
+        "201":
+          description: A single-use challenge.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChallengeResponse" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "410": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /v1/attest:
+    post:
+      operationId: postAttest
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AttestRequest" }
+      responses:
+        "201":
+          description: The attestation is valid and the install exists.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AttestResponse" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "410": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /v1/events:
+    post:
+      operationId: postEvents
+      parameters:
+        - $ref: "#/components/parameters/KeyID"
+        - $ref: "#/components/parameters/Assertion"
+        - $ref: "#/components/parameters/Install"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Batch" }
+      responses:
+        "202":
+          description: The batch was processed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BatchResponse" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "410": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /v1/consent:
+    post:
+      operationId: postConsent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ConsentRequest" }
+      responses:
+        "204":
+          description: Counted (or silently dropped).
+        "400": { $ref: "#/components/responses/Error" }
+
+  /v1/withdraw:
+    post:
+      operationId: postWithdraw
+      parameters:
+        - $ref: "#/components/parameters/KeyID"
+        - $ref: "#/components/parameters/Assertion"
+        - $ref: "#/components/parameters/Install"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WithdrawRequest" }
+      responses:
+        "204":
+          description: The install is withdrawn and queued for anonymization.
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "410": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+components:
+  parameters:
+    KeyID:
+      name: Footfall-Key-Id
+      in: header
+      required: false
+      description: Base64 App Attest key id.
+      schema: { type: string, maxLength: 128 }
+    Assertion:
+      name: Footfall-Assertion
+      in: header
+      required: false
+      description: Base64 CBOR App Attest assertion over SHA256(body).
+      schema: { type: string, maxLength: 4096 }
+    Install:
+      name: Footfall-Install
+      in: header
+      required: false
+      description: Random client UUID for clients that cannot attest.
+      schema: { type: string, format: uuid }
+
+  responses:
+    Error:
+      description: The request was refused.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    RateLimited:
+      description: Too many requests.
+      headers:
+        Retry-After:
+          required: true
+          schema: { type: integer }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+
+    AppID:
+      type: string
+      pattern: "^[a-z][a-z0-9-]{1,31}$"
+
+    ChallengeRequest:
+      type: object
+      additionalProperties: false
+      required: [app_id]
+      properties:
+        app_id: { $ref: "#/components/schemas/AppID" }
+
+    ChallengeResponse:
+      type: object
+      required: [challenge, expires_at]
+      properties:
+        challenge: { type: string, format: byte }
+        expires_at: { type: string, format: date-time }
+
+    AttestRequest:
+      type: object
+      additionalProperties: false
+      required: [app_id, key_id, attestation, challenge]
+      properties:
+        app_id: { $ref: "#/components/schemas/AppID" }
+        key_id: { type: string, format: byte, maxLength: 128 }
+        attestation: { type: string, format: byte, maxLength: 65536 }
+        challenge: { type: string, format: byte, maxLength: 128 }
+        re_consent: { type: boolean }
+        user_id: { $ref: "#/components/schemas/ClientID" }
+
+    AttestResponse:
+      type: object
+      required: [install_id]
+      properties:
+        install_id: { type: string }
+
+    ClientID:
+      type: string
+      pattern: "^[A-Za-z0-9-]{1,64}$"
+
+    Batch:
+      type: object
+      additionalProperties: false
+      required: [app_id, batch_id, context, events]
+      properties:
+        app_id: { $ref: "#/components/schemas/AppID" }
+        batch_id: { $ref: "#/components/schemas/ClientID" }
+        user_id: { $ref: "#/components/schemas/ClientID" }
+        re_consent: { type: boolean }
+        context: { $ref: "#/components/schemas/BatchContext" }
+        events:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items: { $ref: "#/components/schemas/Event" }
+
+    BatchContext:
+      type: object
+      additionalProperties: false
+      required: [app_version, platform]
+      properties:
+        app_version: { $ref: "#/components/schemas/ShortToken" }
+        build: { $ref: "#/components/schemas/ShortToken" }
+        platform: { $ref: "#/components/schemas/ShortToken" }
+        device_class: { $ref: "#/components/schemas/ShortToken" }
+        os_version: { $ref: "#/components/schemas/ShortToken" }
+        sdk: { $ref: "#/components/schemas/ShortToken" }
+        environment: { $ref: "#/components/schemas/ShortToken" }
+
+    ShortToken:
+      type: string
+      pattern: "^[A-Za-z0-9._/+-]{1,32}$"
+
+    Event:
+      description: >-
+        Loosely typed on purpose: field-level problems reject the single event
+        (reported in BatchResponse.rejected), not the whole batch.
+      type: object
+      required: [id, name, ts]
+      properties:
+        id: { type: string, maxLength: 128 }
+        name: { type: string, maxLength: 128 }
+        ts: { type: string, format: date-time }
+        session_id: { type: string, maxLength: 128 }
+        seq: { type: integer, format: int32 }
+        screen: { type: string, maxLength: 128 }
+        parent_screen: { type: string, maxLength: 128 }
+        flow_id: { type: string, maxLength: 128 }
+        parent_flow_id: { type: string, maxLength: 128, nullable: true }
+        props:
+          type: object
+          additionalProperties: true
+
+    BatchResponse:
+      type: object
+      required: [accepted, duplicate_batch, rejected, config]
+      properties:
+        accepted: { type: integer }
+        duplicate_batch: { type: boolean }
+        rejected:
+          type: array
+          items: { $ref: "#/components/schemas/RejectedEvent" }
+        config: { $ref: "#/components/schemas/ClientConfig" }
+
+    RejectedEvent:
+      type: object
+      required: [id, reason]
+      properties:
+        id: { type: string }
+        reason: { type: string }
+
+    ClientConfig:
+      type: object
+      required: [enabled, flush_interval_s, max_batch]
+      properties:
+        enabled: { type: boolean }
+        flush_interval_s: { type: integer }
+        max_batch: { type: integer }
+
+    ConsentRequest:
+      type: object
+      additionalProperties: false
+      required: [app_id, decision, app_version, platform]
+      properties:
+        app_id: { $ref: "#/components/schemas/AppID" }
+        decision:
+          type: string
+          enum: [accepted, declined]
+        app_version: { $ref: "#/components/schemas/ShortToken" }
+        platform: { $ref: "#/components/schemas/ShortToken" }
+
+    WithdrawRequest:
+      type: object
+      additionalProperties: false
+      required: [app_id]
+      properties:
+        app_id: { $ref: "#/components/schemas/AppID" }

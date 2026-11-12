@@ -180,25 +180,28 @@ func (s *Store) RefreshRollups(ctx context.Context, from, to, receivedSince time
 	}
 	// An event counted on day D was received no earlier than a day before D (see ingest.futureTolerance).
 	scan := days[0].AddDate(0, 0, -2)
+	// Events are only ever added, so a recount can only come out lower when some of the
+	// day's events lost their install (anonymization) or their partition (raw retention).
+	// Keep the larger value so a late event never shrinks a day that was counted before.
 	stmts := []string{
-		"delete from daily_active where day = any($1::date[])",
-		"delete from daily_event_counts where day = any($1::date[])",
 		`insert into daily_active (app_id, day, platform, app_version, installs, attested_installs)
 		select app_id, ` + activityDay + ` as day, coalesce(platform, ''), coalesce(app_version, ''),
 			count(distinct install_id), count(distinct install_id) filter (where attested)
 		from events where received_at >= $2 and ` + activityDay + ` = any($1::date[])
-		group by 1, 2, 3, 4`,
+		group by 1, 2, 3, 4
+		on conflict (app_id, day, platform, app_version) do update set
+			installs = greatest(daily_active.installs, excluded.installs),
+			attested_installs = greatest(daily_active.attested_installs, excluded.attested_installs)`,
 		`insert into daily_event_counts (app_id, day, name, events, installs)
 		select app_id, ` + activityDay + ` as day, name, count(*), count(distinct install_id)
 		from events where received_at >= $2 and ` + activityDay + ` = any($1::date[])
-		group by 1, 2, 3`,
+		group by 1, 2, 3
+		on conflict (app_id, day, name) do update set
+			events = greatest(daily_event_counts.events, excluded.events),
+			installs = greatest(daily_event_counts.installs, excluded.installs)`,
 	}
-	for i, q := range stmts {
-		args := []any{days}
-		if i >= 2 {
-			args = append(args, scan)
-		}
-		if _, err := tx.Exec(ctx, q, args...); err != nil {
+	for _, q := range stmts {
+		if _, err := tx.Exec(ctx, q, days, scan); err != nil {
 			return fmt.Errorf("rollups: %w", err)
 		}
 	}

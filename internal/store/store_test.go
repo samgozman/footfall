@@ -313,3 +313,54 @@ func TestRollupsCountLateEvents(t *testing.T) {
 		t.Fatalf("late event not rolled up: %d %v", n, err)
 	}
 }
+
+// A late event re-opens an old day after some of its events were anonymized (or
+// their partition dropped); the rollup must not shrink below what it counted before.
+func TestRollupsSurviveAnonymizationOfLateDays(t *testing.T) {
+	s := storetest.New(t)
+	ctx := context.Background()
+	newApp(t, s, "recurred")
+	now := time.Now().UTC()
+	day := now.AddDate(0, 0, -10)
+	if err := s.EnsurePartitions(ctx, day, 1); err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, h := range []string{"a", "b"} {
+		in, err := s.UnattestedInstall(ctx, store.NewInstall{AppID: "recurred", ClientInstallHash: []byte(h), Now: day}, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, in.ID)
+		_, err = s.WriteBatch(ctx, store.Batch{
+			AppID: "recurred", BatchID: "b-" + h, InstallID: in.ID, ReceivedAt: day, AppVersion: "1.0", Platform: "ios",
+			Events: []store.EventRow{{EventID: "e-" + h, Name: "app.open", TS: day}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.RefreshRollups(ctx, day, day, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Pool().Exec(ctx, "update events set install_id = null where install_id = $1", ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	_, err := s.WriteBatch(ctx, store.Batch{
+		AppID: "recurred", BatchID: "late", InstallID: ids[1], ReceivedAt: now, AppVersion: "1.0", Platform: "ios",
+		Events: []store.EventRow{{EventID: "e-late", Name: "app.open", TS: day}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RefreshRollups(ctx, now.AddDate(0, 0, -3), now, now.Add(-48*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	var installs, events int
+	err = s.Pool().QueryRow(ctx, `select (select installs from daily_active where day = $1::date and platform = 'ios'),
+		(select events from daily_event_counts where day = $1::date and name = 'app.open')`,
+		day.Format(time.DateOnly)).Scan(&installs, &events)
+	if err != nil || installs != 2 || events != 3 {
+		t.Fatalf("late day rollup: installs=%d events=%d err=%v, want 2 and 3", installs, events, err)
+	}
+}

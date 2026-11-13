@@ -113,5 +113,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A shallow clone can't prove the old deploy commit is an ancestor, so the push would be rejected.
+          fetch-depth: 0
       - name: Move the deploy branch to the published commit
         run: git push origin "HEAD:refs/heads/deploy"

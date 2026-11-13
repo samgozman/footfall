@@ -224,6 +224,40 @@
       "id": 6
     },
     {
+      "type": "table",
+      "title": "Consent by source (period)",
+      "description": "Decisions per place in the app (onboarding, settings_prompt, settings_toggle; unknown from older clients). Withdrawals are counted once per install when it opts out.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${pg}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 17
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${pg}"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "rawSql": "select source, platform,\n  sum(accepted) as accepted, sum(declined) as declined, sum(withdrawn) as withdrawn,\n  round(sum(accepted)::numeric / nullif(sum(accepted) + sum(declined), 0) * 100, 1) as \"opt-in %\",\n  sum(net_opt_ins) as \"net opt-ins\"\nfrom v_consent_by_source where app_id = '$app' and $__timeFilter(week::timestamptz)\ngroup by 1, 2 order by 1, 2"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {},
+      "id": 21
+    },
+    {
       "type": "row",
       "title": "Sessions and journeys",
       "collapsed": false,
@@ -231,7 +265,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 17
+        "y": 25
       },
       "panels": [],
       "id": 7
@@ -247,7 +281,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 18
+        "y": 26
       },
       "targets": [
         {
@@ -280,7 +314,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 18
+        "y": 26
       },
       "targets": [
         {
@@ -313,7 +347,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 26
+        "y": 34
       },
       "targets": [
         {
@@ -346,7 +380,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 26
+        "y": 34
       },
       "targets": [
         {
@@ -379,7 +413,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 34
+        "y": 42
       },
       "targets": [
         {
@@ -409,7 +443,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 44
+        "y": 52
       },
       "panels": [],
       "id": 13
@@ -425,7 +459,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 45
+        "y": 53
       },
       "targets": [
         {
@@ -458,7 +492,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 45
+        "y": 53
       },
       "targets": [
         {
@@ -488,7 +522,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 53
+        "y": 61
       },
       "panels": [],
       "id": 16
@@ -504,7 +538,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 54
+        "y": 62
       },
       "targets": [
         {
@@ -544,7 +578,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 54
+        "y": 62
       },
       "targets": [
         {
@@ -584,7 +618,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 62
+        "y": 70
       },
       "targets": [
         {
@@ -626,7 +660,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 62
+        "y": 70
       },
       "targets": [
         {

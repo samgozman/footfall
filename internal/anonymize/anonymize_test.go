@@ -100,7 +100,7 @@ func TestInstallLeavesNothingBehind(t *testing.T) {
 	ctx := context.Background()
 	rare := sd.install("is-1", "user-iceland-42", "Atlantic/Reykjavik", "ISL", "is-IS", "ISK", sd.now)
 	common := sd.install("de-x", "user-berlin-7", "Europe/Berlin", "DEU", "de", "EUR", sd.now)
-	if err := sd.s.Withdraw(ctx, store.Install{ID: rare, AppID: "recurred"}, sd.now); err != nil {
+	if err := sd.s.Withdraw(ctx, store.Install{ID: rare, AppID: "recurred"}, store.Withdrawal{}, sd.now); err != nil {
 		t.Fatal(err)
 	}
 

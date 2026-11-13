@@ -393,7 +393,7 @@ func (s *Server) PostConsent(ctx context.Context, req PostConsentRequestObject) 
 		return PostConsent204Response{}, nil
 	}
 	b := req.Body
-	err := s.d.Store.CountConsent(ctx, b.AppId, string(b.Decision), b.AppVersion, b.Platform, s.d.Now())
+	err := s.d.Store.CountConsent(ctx, b.AppId, string(b.Decision), b.Source, b.AppVersion, b.Platform, s.d.Now())
 	if err != nil {
 		return nil, err
 	}
@@ -431,7 +431,8 @@ func (s *Server) PostWithdraw(ctx context.Context, req PostWithdrawRequestObject
 	} else if err != nil {
 		return nil, err
 	}
-	if err := s.d.Store.Withdraw(ctx, p.Install, s.d.Now()); err != nil {
+	w := store.Withdrawal{Source: req.Body.Source, AppVersion: req.Body.AppVersion, Platform: req.Body.Platform}
+	if err := s.d.Store.Withdraw(ctx, p.Install, w, s.d.Now()); err != nil {
 		return nil, err
 	}
 	return PostWithdraw204Response{}, nil

@@ -41,6 +41,7 @@ func TestViewsRun(t *testing.T) {
 	views := []string{
 		"v_sessions", "v_flows", "v_dau", "v_wau", "v_mau", "v_new_installs", "v_retention_weekly",
 		"v_install_home", "v_user_home", "v_home_country_counts", "v_install_area", "v_consent_rate",
+		"v_consent_by_source",
 		"v_country_breakdown_safe", "v_events_by_area",
 	}
 	for _, v := range views {
@@ -277,7 +278,7 @@ func TestWriteBatchRefusesWithdrawnInstalls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Withdraw(ctx, in, now); err != nil {
+	if err := s.Withdraw(ctx, in, store.Withdrawal{}, now); err != nil {
 		t.Fatal(err)
 	}
 	b := store.Batch{

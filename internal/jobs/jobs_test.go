@@ -35,7 +35,7 @@ func TestDailyAnonymizesAfterTheRollupWindow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Withdraw(ctx, in, start); err != nil {
+	if err := s.Withdraw(ctx, in, store.Withdrawal{}, start); err != nil {
 		t.Fatal(err)
 	}
 

@@ -359,6 +359,58 @@ func TestConsent(t *testing.T) {
 	}
 }
 
+func TestConsentSource(t *testing.T) {
+	e := newEnv(t, roomy)
+	e.addApp("example", nil)
+	for _, body := range []string{
+		`{"app_id":"example","decision":"accepted","app_version":"1.8.0","platform":"ios","source":"onboarding"}`,
+		`{"app_id":"example","decision":"declined","app_version":"1.8.0","platform":"ios","source":"onboarding"}`,
+		`{"app_id":"example","decision":"accepted","app_version":"1.8.0","platform":"ios","source":"settings_toggle"}`,
+		`{"app_id":"example","decision":"accepted","app_version":"1.8.0","platform":"ios"}`,
+	} {
+		if code := e.post("/v1/consent", []byte(body), nil).StatusCode; code != http.StatusNoContent {
+			t.Fatalf("consent %s: %d", body, code)
+		}
+	}
+	if n := e.count("select count(*) from v_consent_by_source where source = 'onboarding' and accepted = 1 and declined = 1 and opt_in_rate = 0.5"); n != 1 {
+		t.Errorf("onboarding row missing or wrong")
+	}
+	if n := e.count("select sum(accepted)::int from v_consent_by_source where source in ('settings_toggle', 'unknown')"); n != 2 {
+		t.Errorf("toggle and sourceless accepts = %d", n)
+	}
+	if n := e.count("select accepted::int from v_consent_rate"); n != 3 {
+		t.Errorf("v_consent_rate still sums every source: %d", n)
+	}
+	bad := `{"app_id":"example","decision":"accepted","app_version":"1","platform":"ios","source":"Not An Id"}`
+	if code := e.post("/v1/consent", []byte(bad), nil).StatusCode; code != http.StatusBadRequest {
+		t.Errorf("free-text source: %d", code)
+	}
+}
+
+func TestWithdrawalIsCountedOnce(t *testing.T) {
+	e := newEnv(t, roomy)
+	e.addApp("example", nil)
+	h := map[string]string{"Footfall-Install": "6F9619FF-8B86-D011-B42D-00C04FC964FF"}
+	if r := e.post("/v1/events", batchJSON(t, "example", "b1"), h); r.StatusCode != http.StatusAccepted {
+		t.Fatalf("batch: %d", r.StatusCode)
+	}
+	body := []byte(`{"app_id":"example","source":"settings_toggle"}`)
+	for range 2 {
+		if r := e.post("/v1/withdraw", body, h); r.StatusCode != http.StatusNoContent {
+			t.Fatalf("withdraw: %d", r.StatusCode)
+		}
+	}
+	// The install's own platform and version fill in what the request left out.
+	q := `select coalesce(sum(count), 0) from consent_daily where decision = 'withdrawn'
+		and source = 'settings_toggle' and app_version = '1.8.0' and platform = 'ios'`
+	if n := e.count(q); n != 1 {
+		t.Errorf("withdrawals counted = %d, want 1", n)
+	}
+	if n := e.count("select withdrawn::int from v_consent_by_source"); n != 1 {
+		t.Errorf("v_consent_by_source.withdrawn = %d", n)
+	}
+}
+
 func TestConsentUnknownAppIsSilent(t *testing.T) {
 	e := newEnv(t, roomy)
 	r := e.post("/v1/consent", []byte(`{"app_id":"ghost","decision":"accepted","app_version":"1","platform":"ios"}`), nil)

@@ -62,8 +62,8 @@ The contract lives in [`api/openapi.yaml`](api/openapi.yaml). Bodies are JSON, a
 | `POST /v1/attest/challenge` | Returns a single-use challenge (32 bytes, valid for 5 minutes) |
 | `POST /v1/attest` | Verifies an App Attest attestation and returns `install_id` |
 | `POST /v1/events` | Ingests a batch of up to 200 events |
-| `POST /v1/consent` | Counts an anonymous opt-in or decline. It always returns 204 |
-| `POST /v1/withdraw` | Stops collection for the install and queues it for anonymization |
+| `POST /v1/consent` | Counts an anonymous opt-in or decline, per `source`. It always returns 204 |
+| `POST /v1/withdraw` | Stops collection for the install, queues it for anonymization and counts one anonymous `withdrawn` decision |
 
 Batch responses carry `config.enabled`. It is the per-app kill switch and also turns off clients older than `min_app_version`. The other status codes:
 
@@ -76,14 +76,14 @@ Batch responses carry `config.enabled`. It is the per-app kill switch and also t
 
 The Swift client package is built from these rules:
 
-1. Send nothing before the user opts in, except the single `/v1/consent` call that reports their decision.
+1. Send nothing before the user opts in, except the single `/v1/consent` call that reports their decision. Name where it was made in `source` (a code identifier such as `onboarding` or `settings_toggle`), so opt-in rates can be told apart per surface.
 2. Attest once: `generateKey`, then `attestKey(keyId, clientDataHash: SHA256(challenge))`.
 3. Sign every request: send `Footfall-Key-Id` (base64) and `Footfall-Assertion` (base64 CBOR from `generateAssertion(keyId, clientDataHash: SHA256(body bytes as sent))`). Send signed requests one at a time. The server only accepts assertion counters that increase, so a request that overtakes a later-signed one gets 401.
 4. If the device can't attest (Simulator, some Macs, extensions), send `Footfall-Install: <random UUID>` instead.
 5. Never send user content. Event and screen names are code identifiers. Property values are numbers, booleans, enum-like strings (64 characters or fewer, `[A-Za-z0-9_.:+/-]`) or short string lists. Bucket counts on the device.
 6. Send `app.snapshot` (bucketed product state) and `app.location` (`storefront`, `region`, `time_zone`, `device_language`, `app_language`, `base_currency`, `locale_currency`, `currencies`) once a day.
 7. Use a fresh ULID or UUID for every `batch_id`. A retried batch is recognised per install and stored once.
-8. When the user withdraws, call `/v1/withdraw`, then delete the key, the install id and the queue. After withdrawal, that key or install id keeps getting 410, even after the data is anonymized. If the user opts in again later, create a new identity and send `re_consent: true`.
+8. When the user withdraws, call `/v1/withdraw` (with `source`, `app_version` and `platform`), then delete the key, the install id and the queue. After withdrawal, that key or install id keeps getting 410, even after the data is anonymized. If the user opts in again later, create a new identity and send `re_consent: true`.
 
 ## Deploying
 
@@ -104,6 +104,6 @@ Point Grafana and any MCP at the `footfall_reader` role. It can read the views, 
 | `v_new_installs`, `v_retention_weekly` | Growth and weekly cohorts, excluding re-consented installs |
 | `v_install_home`, `v_user_home` | Home country, how certain it is, and segment (`aligned`, `foreign_store`, `multi_currency`, `traveler`, `unknown`) |
 | `v_country_breakdown_safe`, `v_events_by_area` | Country and area breakdowns, with small cells folded into `other` |
-| `v_consent_rate` | Weekly opt-in rate per platform |
+| `v_consent_rate`, `v_consent_by_source` | Weekly opt-in rate per platform; per source with withdrawals and net opt-ins |
 
 Two tunables live in the `settings` table: `display_k` (default 5) and `anon_country_min_installs` (default 20).

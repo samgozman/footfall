@@ -16,6 +16,9 @@ services:
       # reverse proxy: never publish it on the host. Keep the domain DNS-only behind Cloudflare.
       FOOTFALL_TRUSTED_PROXIES: ${FOOTFALL_TRUSTED_PROXIES:-172.16.0.0/12,192.168.0.0/16}
       FOOTFALL_READER_PASSWORD: ${SERVICE_PASSWORD_READER}
+    expose:
+      # The API, for the reverse proxy only. Declared so the proxy picks 8080, not the metrics port.
+      - "8080"
     ports:
       # Prometheus /metrics for the host Prometheus only.
       - "127.0.0.1:9202:9090"

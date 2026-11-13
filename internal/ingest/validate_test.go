@@ -105,16 +105,18 @@ func TestPrepareSnapshotAndLocation(t *testing.T) {
 	if p.Profile["subscriptions"] != "6_10" {
 		t.Errorf("profile = %v", p.Profile)
 	}
-	want := store.Location{
-		Storefront: "IL", Region: "IL", TimeZone: "Asia/Jerusalem", TZCountry: "IL",
-		AppLanguage: "en", BaseCurrency: "ILS", Currencies: []string{"ILS", "USD"},
-	}
-	if p.Location == nil || p.Location.Storefront != want.Storefront || p.Location.TZCountry != want.TZCountry ||
-		p.Location.BaseCurrency != want.BaseCurrency || strings.Join(p.Location.Currencies, ",") != "ILS,USD" {
-		t.Errorf("location = %+v", p.Location)
+	want := store.Location{Storefront: "IL", Region: "IL", TZCountry: "IL", AppLanguage: "en", BaseCurrency: "ILS"}
+	if p.Location == nil || *p.Location != want {
+		t.Errorf("location = %+v, want %+v", p.Location, want)
 	}
 	if p.Rows[1].Props["storefront"] != "IL" {
 		t.Errorf("stored storefront not normalized: %v", p.Rows[1].Props)
+	}
+	// Only the zone's country survives ingest; the raw zone and the currency list single out an install.
+	for _, k := range []string{"time_zone", "currencies"} {
+		if _, ok := p.Rows[1].Props[k]; ok {
+			t.Errorf("stored location props keep %q: %v", k, p.Rows[1].Props)
+		}
 	}
 }
 

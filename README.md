@@ -81,7 +81,7 @@ The Swift client package is built from these rules:
 3. Sign every request: send `Footfall-Key-Id` (base64) and `Footfall-Assertion` (base64 CBOR from `generateAssertion(keyId, clientDataHash: SHA256(body bytes as sent))`). Send signed requests one at a time. The server only accepts assertion counters that increase, so a request that overtakes a later-signed one gets 401.
 4. If the device can't attest (Simulator, some Macs, extensions), send `Footfall-Install: <random UUID>` instead.
 5. Never send user content. Event and screen names are code identifiers. Property values are numbers, booleans, enum-like strings (64 characters or fewer, `[A-Za-z0-9_.:+/-]`) or short string lists. Bucket counts on the device.
-6. Send `app.snapshot` (bucketed product state) and `app.location` (`storefront`, `region`, `time_zone`, `device_language`, `app_language`, `base_currency`, `locale_currency`, `currencies`) once a day.
+6. Send `app.snapshot` (bucketed product state) and `app.location` (`storefront`, `region`, `time_zone`, `device_language`, `app_language`, `base_currency`, `locale_currency`) once a day. The server keeps only the time zone's country, never the zone itself, and drops a `currencies` list if an older client sends one.
 7. Use a fresh ULID or UUID for every `batch_id`. A retried batch is recognised per install and stored once.
 8. When the user withdraws, call `/v1/withdraw` (with `source`, `app_version` and `platform`), then delete the key, the install id and the queue. After withdrawal, that key or install id keeps getting 410, even after the data is anonymized. If the user opts in again later, create a new identity and send `re_consent: true`.
 

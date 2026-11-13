@@ -18,7 +18,7 @@ import (
 )
 
 // Props removed from app.location events; storefront and region are generalized instead.
-var locationDetail = []string{"time_zone", "device_language", "app_language", "base_currency", "locale_currency", "currencies"}
+var locationDetail = []string{"device_language", "app_language", "base_currency", "locale_currency"}
 
 // Anonymizer runs the procedure against the database.
 type Anonymizer struct {

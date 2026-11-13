@@ -4,6 +4,7 @@ package ingest
 import (
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -177,28 +178,26 @@ func checkString(s string, limit int) string {
 	return ""
 }
 
+// Props reduced on arrival and never stored: an IANA zone or a client's currency list can
+// single out an install, so only the zone's country is kept.
+var unstoredLocationProps = []string{"time_zone", "currencies"}
+
 func normalizeLocation(props map[string]any) (map[string]any, *store.Location) {
 	str := func(k string) string { s, _ := props[k].(string); return s }
 	l := &store.Location{
 		Storefront:     geo.NormalizeCountry(str("storefront")),
 		Region:         geo.NormalizeCountry(str("region")),
-		TimeZone:       str("time_zone"),
+		TZCountry:      geo.TimeZoneCountry(str("time_zone")),
 		DeviceLanguage: str("device_language"),
 		AppLanguage:    str("app_language"),
 		BaseCurrency:   strings.ToUpper(str("base_currency")),
 		LocaleCurrency: strings.ToUpper(str("locale_currency")),
 	}
-	l.TZCountry = geo.TimeZoneCountry(l.TimeZone)
-	if list, ok := props["currencies"].([]any); ok {
-		for _, c := range list {
-			if s, ok := c.(string); ok {
-				l.Currencies = append(l.Currencies, strings.ToUpper(s))
-			}
-		}
-	}
 	out := make(map[string]any, len(props))
 	for k, v := range props {
-		out[k] = v
+		if !slices.Contains(unstoredLocationProps, k) {
+			out[k] = v
+		}
 	}
 	for k, v := range map[string]string{"storefront": l.Storefront, "region": l.Region} {
 		if _, ok := props[k]; ok {

@@ -29,13 +29,11 @@ type EventRow struct {
 type Location struct {
 	Storefront     string
 	Region         string
-	TimeZone       string
 	TZCountry      string
 	DeviceLanguage string
 	AppLanguage    string
 	BaseCurrency   string
 	LocaleCurrency string
-	Currencies     []string
 }
 
 // Batch is everything one accepted request writes.
@@ -133,16 +131,16 @@ func upsertSnapshots(ctx context.Context, tx pgx.Tx, b Batch) error {
 		}
 	}
 	if l := b.Location; l != nil {
-		_, err := tx.Exec(ctx, `insert into location_observations (install_id, day, storefront, region, time_zone,
-			tz_country, device_language, app_language, base_currency, locale_currency, currencies)
-			values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+		_, err := tx.Exec(ctx, `insert into location_observations (install_id, day, storefront, region,
+			tz_country, device_language, app_language, base_currency, locale_currency)
+			values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 			on conflict (install_id, day) do update set storefront = excluded.storefront, region = excluded.region,
-			time_zone = excluded.time_zone, tz_country = excluded.tz_country, device_language = excluded.device_language,
+			tz_country = excluded.tz_country, device_language = excluded.device_language,
 			app_language = excluded.app_language, base_currency = excluded.base_currency,
-			locale_currency = excluded.locale_currency, currencies = excluded.currencies`,
+			locale_currency = excluded.locale_currency`,
 			b.InstallID, b.ReceivedAt.UTC().Format(time.DateOnly), nullable(l.Storefront), nullable(l.Region),
-			nullable(l.TimeZone), nullable(l.TZCountry), nullable(l.DeviceLanguage), nullable(l.AppLanguage),
-			nullable(l.BaseCurrency), nullable(l.LocaleCurrency), l.Currencies)
+			nullable(l.TZCountry), nullable(l.DeviceLanguage), nullable(l.AppLanguage),
+			nullable(l.BaseCurrency), nullable(l.LocaleCurrency))
 		if err != nil {
 			return fmt.Errorf("upsert location: %w", err)
 		}

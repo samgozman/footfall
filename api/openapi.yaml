@@ -290,6 +290,7 @@ components:
           enum: [accepted, declined]
         app_version: { $ref: "#/components/schemas/ShortToken" }
         platform: { $ref: "#/components/schemas/ShortToken" }
+        source: { $ref: "#/components/schemas/ConsentSource" }
 
     WithdrawRequest:
       type: object
@@ -297,3 +298,13 @@ components:
       required: [app_id]
       properties:
         app_id: { $ref: "#/components/schemas/AppID" }
+        source: { $ref: "#/components/schemas/ConsentSource" }
+        app_version: { $ref: "#/components/schemas/ShortToken" }
+        platform: { $ref: "#/components/schemas/ShortToken" }
+
+    ConsentSource:
+      description: >-
+        Where in the app the decision was made (a code identifier such as
+        onboarding or settings_toggle). Counted per source; "unknown" when absent.
+      type: string
+      pattern: "^[a-z][a-z0-9_]{0,31}$"

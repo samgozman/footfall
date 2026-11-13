@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/oklog/ulid/v2"
 
 	"github.com/samgozman/footfall/internal/errs"
@@ -156,14 +158,27 @@ func (s *Store) AdvanceCounter(ctx context.Context, keyID []byte, counter uint32
 	return nil
 }
 
-// Withdraw stops ingest for an install and queues its anonymization. It is idempotent.
-func (s *Store) Withdraw(ctx context.Context, in Install, now time.Time) (err error) {
+// Withdrawal is what a client reports about its own withdrawal; empty fields fall back to
+// what the install last reported, then to "unknown".
+type Withdrawal struct {
+	Source     string
+	AppVersion string
+	Platform   string
+}
+
+// Withdraw stops ingest for an install and queues its anonymization. It is idempotent: only the
+// first call counts the withdrawal in consent_daily, which holds no install id.
+func (s *Store) Withdraw(ctx context.Context, in Install, w Withdrawal, now time.Time) (err error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer errs.Rollback(ctx, &err, tx)
-	if _, err := tx.Exec(ctx, "update installs set withdrawn_at = coalesce(withdrawn_at, $2) where id = $1", in.ID, now); err != nil {
+	var platform, version *string
+	err = tx.QueryRow(ctx, `update installs set withdrawn_at = $2 where id = $1 and withdrawn_at is null
+		returning platform, last_app_version`, in.ID, now).Scan(&platform, &version)
+	first := err == nil
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
 	_, err = tx.Exec(ctx, `insert into pending_withdrawals (install_id, app_id, requested_at) values ($1, $2, $3)
@@ -171,16 +186,48 @@ func (s *Store) Withdraw(ctx context.Context, in Install, now time.Time) (err er
 	if err != nil {
 		return err
 	}
+	if first {
+		err = countConsent(ctx, tx, in.AppID, "withdrawn", orUnknown(w.Source),
+			orUnknown(w.AppVersion, deref(version)), orUnknown(w.Platform, deref(platform)), now)
+		if err != nil {
+			return err
+		}
+	}
 	return tx.Commit(ctx)
 }
 
 // CountConsent adds one anonymous consent decision to the daily aggregate.
-func (s *Store) CountConsent(ctx context.Context, appID, decision, appVersion, platform string, now time.Time) error {
-	_, err := s.pool.Exec(ctx, `insert into consent_daily (app_id, day, decision, app_version, platform, count)
-		select $1, $2, $3, $4, $5, 1 where exists (select 1 from apps where id = $1 and enabled)
-		on conflict (app_id, day, decision, app_version, platform) do update set count = consent_daily.count + 1`,
-		appID, now.UTC().Format(time.DateOnly), decision, appVersion, platform)
+func (s *Store) CountConsent(ctx context.Context, appID, decision, source, appVersion, platform string, now time.Time) error {
+	return countConsent(ctx, s.pool, appID, decision, orUnknown(source), appVersion, platform, now)
+}
+
+type execer interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}
+
+func countConsent(ctx context.Context, db execer, appID, decision, source, appVersion, platform string, now time.Time) error {
+	_, err := db.Exec(ctx, `insert into consent_daily (app_id, day, decision, source, app_version, platform, count)
+		select $1, $2, $3, $4, $5, $6, 1 where exists (select 1 from apps where id = $1 and enabled)
+		on conflict (app_id, day, decision, source, app_version, platform) do update set count = consent_daily.count + 1`,
+		appID, now.UTC().Format(time.DateOnly), decision, source, appVersion, platform)
 	return err
+}
+
+// orUnknown returns the first non-empty value, or "unknown".
+func orUnknown(values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			return v
+		}
+	}
+	return "unknown"
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
 
 // TombstoneHash is the stored form of a withdrawn identifier (key id or client install hash).

@@ -41,9 +41,10 @@ func New() *Metrics {
 			Name: "footfall_http_request_duration_seconds", Help: "Request latency.",
 			Buckets: prometheus.DefBuckets,
 		}, []string{"route", "code"}),
+		// "task", not "job": Prometheus owns the job label and would rename it to exported_job.
 		JobRuns: prometheus.NewCounterVec(prometheus.CounterOpts{
-			Name: "footfall_job_runs_total", Help: "Maintenance job runs by result.",
-		}, []string{"job", "result"}),
+			Name: "footfall_job_runs_total", Help: "Maintenance job runs by task and result.",
+		}, []string{"task", "result"}),
 	}
 	m.Registry.MustRegister(m.EventsAccepted, m.EventsRejected, m.Batches, m.AuthFailures, m.RateLimited,
 		m.HTTPDuration, m.JobRuns, collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))

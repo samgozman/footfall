@@ -635,8 +635,8 @@
             "type": "prometheus",
             "uid": "${prom}"
           },
-          "expr": "sum by (job, result) (increase(footfall_job_runs_total[1h]))",
-          "legendFormat": "{{job}} {{result}}"
+          "expr": "sum by (task, result) (increase(footfall_job_runs_total[1h]))",
+          "legendFormat": "{{task}} {{result}}"
         }
       ],
       "fieldConfig": {

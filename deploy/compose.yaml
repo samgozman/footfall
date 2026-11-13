@@ -10,7 +10,7 @@ services:
     pull_policy: always
     restart: unless-stopped
     environment:
-      DATABASE_URL: postgres://footfall:${SERVICE_PASSWORD_POSTGRES}@postgres:5432/footfall?sslmode=disable
+      DATABASE_URL: postgres://footfall:${SERVICE_PASSWORD_POSTGRES}@footfall-postgres:5432/footfall?sslmode=disable
       # The reverse proxy reaches the app over a Docker network; trust those ranges so X-Forwarded-For
       # gives the real client IP for rate limiting. Only valid while 8080 is reachable solely through the
       # reverse proxy: never publish it on the host. Keep the domain DNS-only behind Cloudflare.
@@ -23,10 +23,12 @@ services:
       # Prometheus /metrics for the host Prometheus only.
       - "127.0.0.1:9202:9090"
     depends_on:
-      postgres:
+      footfall-postgres:
         condition: service_healthy
 
-  postgres:
+  # Named for the shared network the reverse proxy and Grafana sit on: a plain `postgres` collides there with
+  # other stacks' databases, and DNS hands out either one.
+  footfall-postgres:
     image: postgres:18-alpine@sha256:10a5c69a83035ab5239f5620d708520e8b28f5aa1f2b20143e6024532edadfb5
     restart: unless-stopped
     environment:

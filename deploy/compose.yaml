@@ -1,0 +1,42 @@
+# Production stack: the server and its Postgres. Deployed from the `deploy` branch.
+# The repo's root compose.yaml is for local development only.
+#
+# - Route the public domain to the footfall service on port 8080; nothing else is published.
+# - SERVICE_PASSWORD_* are generated on first deploy.
+# - No health check on footfall: the image is FROM scratch. Probe GET /healthz from outside.
+services:
+  footfall:
+    image: ghcr.io/samgozman/footfall-server:latest
+    pull_policy: always
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://footfall:${SERVICE_PASSWORD_POSTGRES}@postgres:5432/footfall?sslmode=disable
+      # The reverse proxy reaches the app over a Docker network; trust those ranges so X-Forwarded-For
+      # gives the real client IP for rate limiting. Only valid while 8080 is reachable solely through the
+      # reverse proxy: never publish it on the host. Keep the domain DNS-only behind Cloudflare.
+      FOOTFALL_TRUSTED_PROXIES: ${FOOTFALL_TRUSTED_PROXIES:-172.16.0.0/12,192.168.0.0/16}
+      FOOTFALL_READER_PASSWORD: ${SERVICE_PASSWORD_READER}
+    ports:
+      # Prometheus /metrics for the host Prometheus only.
+      - "127.0.0.1:9202:9090"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:18-alpine@sha256:10a5c69a83035ab5239f5620d708520e8b28f5aa1f2b20143e6024532edadfb5
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: footfall
+      POSTGRES_PASSWORD: ${SERVICE_PASSWORD_POSTGRES}
+      POSTGRES_DB: footfall
+    volumes:
+      - footfall-pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U footfall -d footfall"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  footfall-pgdata:

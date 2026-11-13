@@ -87,29 +87,11 @@ The Swift client package is built from these rules:
 
 ## Deploying
 
-The `docker` CI job publishes `ghcr.io/samgozman/footfall-server:{latest,sha-<commit>}` on every push to `main` once tests, lint and the generate check pass. It then moves the `deploy` branch, which Coolify watches.
+The `docker` CI job publishes `ghcr.io/samgozman/footfall-server:{latest,sha-<commit>}` on every push to `main` once tests, lint and the generate check pass. It then moves the `deploy` branch, which the host deploys from.
 
-```yaml
-services:
-  footfall:
-    image: ghcr.io/samgozman/footfall-server:latest
-    environment:
-      DATABASE_URL: postgres://footfall:${POSTGRES_PASSWORD}@postgres:5432/footfall?sslmode=disable
-      FOOTFALL_TRUSTED_PROXIES: 10.0.0.0/8
-      FOOTFALL_READER_PASSWORD: ${READER_PASSWORD}
-    depends_on: [postgres]
-  postgres:
-    image: postgres:18-alpine@sha256:10a5c69a83035ab5239f5620d708520e8b28f5aa1f2b20143e6024532edadfb5
-    environment:
-      POSTGRES_USER: footfall
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB: footfall
-    volumes: [pgdata:/var/lib/postgresql]
-volumes:
-  pgdata:
-```
+The production stack (server and Postgres) is [`deploy/compose.yaml`](deploy/compose.yaml). `FOOTFALL_TRUSTED_PROXIES` must cover the Docker network the reverse proxy reaches the app from; otherwise every client shares the proxy's IP and its rate limits. Keep the domain DNS-only behind Cloudflare for the same reason.
 
-The image has no shell, so set up the health check on the host with `GET /healthz`. Only `:8080` goes through the reverse proxy.
+The image has no shell, so check `GET /healthz` from outside. Only `:8080` goes through the reverse proxy. Run CLI commands with `docker exec <container> /footfall-server ...`.
 
 ## Analysis
 

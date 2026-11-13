@@ -35,7 +35,7 @@ footfall-server app add --id recurred-dev --name "Recurred (dev)" --team ABCDE12
 | `migrate` | Apply migrations under an advisory lock, then exit |
 | `partitions` | Create the current and next two monthly `events` partitions |
 | `jobs hourly\|daily` | Run one maintenance job now |
-| `app add\|list\|enable\|disable\|set\|allow-event` | Manage apps, the kill switch, `min_app_version` and strict mode |
+| `app add\|list\|enable\|disable\|set\|allow-event` | Manage apps: bundles, App Attest environments, the kill switch, `min_app_version` and strict mode |
 
 ## Configuration
 

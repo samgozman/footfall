@@ -242,7 +242,13 @@ func validateApp(a store.App) error {
 	if !teamIDPattern.MatchString(a.TeamID) {
 		problems = append(problems, fmt.Errorf("--team %q must be a 10-character Apple Team ID", a.TeamID))
 	}
-	for _, e := range a.AttestEnvs {
+	problems = append(problems, validateEnvs(a.AttestEnvs))
+	return errors.Join(problems...)
+}
+
+func validateEnvs(envs []string) error {
+	var problems []error
+	for _, e := range envs {
 		if !slices.Contains([]string{string(attest.Production), string(attest.Development)}, e) {
 			problems = append(problems, fmt.Errorf("--env %q must be production or development", e))
 		}
@@ -288,9 +294,10 @@ func appToggleCmd(getenv func(string) string, use string, enabled bool) *cobra.C
 func appSetCmd(getenv func(string) string) *cobra.Command {
 	var minVersion string
 	var strict, unattested bool
+	var bundles, envs []string
 	cmd := &cobra.Command{
 		Use:   "set APP_ID",
-		Short: "Change min version, strict mode or the unattested fallback",
+		Short: "Change bundles, App Attest environments, min version, strict mode or the unattested fallback",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var set store.AppSettings
@@ -304,6 +311,18 @@ func appSetCmd(getenv func(string) string) *cobra.Command {
 			if f.Changed("unattested") {
 				set.AllowUnattested = &unattested
 			}
+			if f.Changed("bundle") {
+				if slices.Contains(bundles, "") {
+					return errors.New("--bundle must not be empty")
+				}
+				set.BundleIDs = bundles
+			}
+			if f.Changed("env") {
+				if err := validateEnvs(envs); err != nil {
+					return err
+				}
+				set.AttestEnvs = envs
+			}
 			return withStore(cmd.Context(), getenv, func(s *store.Store) error {
 				return s.UpdateApp(cmd.Context(), args[0], set)
 			})
@@ -312,6 +331,8 @@ func appSetCmd(getenv func(string) string) *cobra.Command {
 	cmd.Flags().StringVar(&minVersion, "min-version", "", "oldest app version allowed to send (empty clears it)")
 	cmd.Flags().BoolVar(&strict, "strict", false, "accept only allowlisted event names")
 	cmd.Flags().BoolVar(&unattested, "unattested", true, "accept clients that cannot attest")
+	cmd.Flags().StringArrayVar(&bundles, "bundle", nil, "bundle id (repeatable); replaces the app's whole list")
+	cmd.Flags().StringArrayVar(&envs, "env", nil, "App Attest environment (repeatable); replaces the app's whole list")
 	return cmd
 }
 

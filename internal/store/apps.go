@@ -74,12 +74,15 @@ func (s *Store) ListApps(ctx context.Context) ([]App, error) {
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (App, error) { return scanApp(r) })
 }
 
-// AppSettings are the mutable per-app switches; nil fields are left unchanged.
+// AppSettings are the mutable per-app settings; nil fields are left unchanged.
+// BundleIDs and AttestEnvs replace the whole list.
 type AppSettings struct {
 	Enabled         *bool
 	AllowUnattested *bool
 	StrictEvents    *bool
 	MinAppVersion   *string
+	BundleIDs       []string
+	AttestEnvs      []string
 }
 
 // UpdateApp changes the given settings.
@@ -92,8 +95,11 @@ func (s *Store) UpdateApp(ctx context.Context, id string, set AppSettings) error
 		enabled = coalesce($2, enabled),
 		allow_unattested = coalesce($3, allow_unattested),
 		strict_events = coalesce($4, strict_events),
-		min_app_version = case when $5 then $6 else min_app_version end
-		where id = $1`, id, set.Enabled, set.AllowUnattested, set.StrictEvents, set.MinAppVersion != nil, minVersion)
+		min_app_version = case when $5 then $6 else min_app_version end,
+		bundle_ids = coalesce($7, bundle_ids),
+		attest_envs = coalesce($8, attest_envs)
+		where id = $1`, id, set.Enabled, set.AllowUnattested, set.StrictEvents, set.MinAppVersion != nil, minVersion,
+		set.BundleIDs, set.AttestEnvs)
 	if err != nil {
 		return err
 	}

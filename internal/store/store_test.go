@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -94,6 +95,16 @@ func TestApps(t *testing.T) {
 	}
 	if got := a.RPIDs(); len(got) != 2 || got[1] != "ABCDE12345.com.example.app.debug" {
 		t.Errorf("RPIDs = %v", got)
+	}
+	set := store.AppSettings{BundleIDs: []string{"com.example.app", "com.example.app.beta"}, AttestEnvs: []string{"development"}}
+	if err := s.UpdateApp(ctx, "recurred", set); err != nil {
+		t.Fatal(err)
+	}
+	if a, err = s.GetApp(ctx, "recurred"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(a.BundleIDs, set.BundleIDs) || !slices.Equal(a.AttestEnvs, set.AttestEnvs) || a.Enabled {
+		t.Errorf("replaced lists: %+v", a)
 	}
 	if err := s.UpdateApp(ctx, "ghost", store.AppSettings{Enabled: &off}); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("update unknown app: %v", err)

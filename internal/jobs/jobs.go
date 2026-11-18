@@ -10,6 +10,7 @@ import (
 
 	"github.com/samgozman/footfall/internal/anonymize"
 	"github.com/samgozman/footfall/internal/metrics"
+	"github.com/samgozman/footfall/internal/reporting"
 	"github.com/samgozman/footfall/internal/store"
 )
 
@@ -82,11 +83,16 @@ func (s *Scheduler) RunDue(ctx context.Context) {
 
 func (s *Scheduler) run(ctx context.Context, name string, every time.Duration, fn func(context.Context, time.Time) error) bool {
 	now := s.Now()
+	start := time.Now()
 	ran, err := s.Store.RunExclusive(ctx, name, every, now, func(ctx context.Context) error { return fn(ctx, now) })
+	if ran || err != nil {
+		reporting.CheckIn(name, every, time.Since(start), err)
+	}
 	switch {
 	case err != nil:
 		s.Metrics.JobRuns.WithLabelValues(name, "error").Inc()
 		s.Logger.ErrorContext(ctx, "job failed", slog.String("job", name), slog.Any("error", err))
+		reporting.CaptureError(err, map[string]string{"job": name})
 		return false
 	case ran:
 		s.Metrics.JobRuns.WithLabelValues(name, "ok").Inc()
@@ -164,6 +170,8 @@ func (s *Scheduler) each(ctx context.Context, ids []string, fn func(context.Cont
 		s.Metrics.JobRuns.WithLabelValues("anonymize_install", "error").Add(float64(failed))
 		s.Logger.ErrorContext(ctx, "anonymization failed for some installs",
 			slog.Int("failed", failed), slog.Int("total", len(ids)), slog.Any("last_error", last))
+		reporting.CaptureError(fmt.Errorf("anonymize %d of %d installs: %w", failed, len(ids), last),
+			map[string]string{"job": "anonymize_install"})
 	}
 	return ctx.Err()
 }

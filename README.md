@@ -51,6 +51,9 @@ Configuration comes from environment variables only.
 | `FOOTFALL_RAW_RETENTION_DAYS` | `0` | Drop event partitions older than this. `0` keeps them forever |
 | `FOOTFALL_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
 | `FOOTFALL_READER_PASSWORD` | none | When set, create or update the `footfall_reader` role on start |
+| `SENTRY_DSN` | none | When set, report server errors, panics and job check-ins to Sentry. Events carry no request, IP or user data |
+| `SENTRY_ENVIRONMENT` | `production` | Sentry environment. `make dev` sets `development` |
+| `SENTRY_RELEASE` | build's commit | Sentry release. The published image sets `footfall@<commit sha>` |
 
 ## API
 

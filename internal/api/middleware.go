@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/samgozman/footfall/internal/metrics"
+	"github.com/samgozman/footfall/internal/reporting"
 )
 
 const (
@@ -45,6 +47,26 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(Error{Error: msg})
+}
+
+// withRecover turns a handler panic into a 500 and reports it. Without it net/http
+// logs the panic with the client's address.
+func withRecover(logger *slog.Logger, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			v := recover()
+			if v == nil {
+				return
+			}
+			if v == http.ErrAbortHandler { //nolint:errorlint // net/http compares the panic value the same way.
+				panic(v)
+			}
+			logger.ErrorContext(r.Context(), "request panicked", slog.String("route", r.URL.Path), slog.Any("panic", v))
+			reporting.CapturePanic(v, map[string]string{"route": r.URL.Path})
+			writeError(w, http.StatusInternalServerError, "internal error")
+		}()
+		next.ServeHTTP(w, r)
+	})
 }
 
 // withRequestInfo caps and inflates the body, keeps the bytes as sent for

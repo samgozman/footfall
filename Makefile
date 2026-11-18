@@ -33,7 +33,7 @@ tidy:
 
 dev:
 	docker compose up -d --wait postgres
-	DATABASE_URL="$(DEV_DATABASE_URL)" FOOTFALL_LOG_LEVEL=debug go run ./cmd/footfall-server
+	DATABASE_URL="$(DEV_DATABASE_URL)" FOOTFALL_LOG_LEVEL=debug SENTRY_ENVIRONMENT=development go run ./cmd/footfall-server
 
 docker:
 	docker build -t footfall-server:dev .

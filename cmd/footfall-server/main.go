@@ -26,6 +26,7 @@ import (
 	"github.com/samgozman/footfall/internal/config"
 	"github.com/samgozman/footfall/internal/jobs"
 	"github.com/samgozman/footfall/internal/metrics"
+	"github.com/samgozman/footfall/internal/reporting"
 	"github.com/samgozman/footfall/internal/store"
 )
 
@@ -102,6 +103,14 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	logger := newLogger(cfg.LogLevel)
 	slog.SetDefault(logger)
 
+	flush, err := reporting.Init(reporting.Options{
+		DSN: cfg.SentryDSN, Environment: cfg.SentryEnvironment, Release: cfg.SentryRelease,
+	})
+	if err != nil {
+		return fmt.Errorf("sentry: %w", err)
+	}
+	defer flush()
+
 	s, err := store.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return err
@@ -139,8 +148,11 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		sched.Run(ctx, 5*time.Minute)
 		return nil
 	})
-	logger.InfoContext(ctx, "serving", slog.String("listen", cfg.Listen), slog.String("metrics", cfg.MetricsListen))
-	return g.Wait()
+	logger.InfoContext(ctx, "serving", slog.String("listen", cfg.Listen), slog.String("metrics", cfg.MetricsListen),
+		slog.Bool("sentry", cfg.SentryDSN != ""))
+	err = g.Wait()
+	reporting.CaptureError(err, map[string]string{"component": "serve"})
+	return err
 }
 
 func listen(ctx context.Context, addr string, h http.Handler) error {

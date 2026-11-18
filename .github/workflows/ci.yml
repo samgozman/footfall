@@ -119,3 +119,35 @@ jobs:
           fetch-depth: 0
       - name: Move the deploy branch to the published commit
         run: git push origin "HEAD:refs/heads/deploy"
+
+  sentry-release:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    needs: [deploy]
+    env:
+      # An org auth token with project:releases and org:read. Without it the job does nothing.
+      SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+      SENTRY_ORG: samgozman
+      SENTRY_PROJECT: footfall
+      # Must match the SENTRY_RELEASE baked into the image by the publish job.
+      RELEASE: footfall@${{ github.sha }}
+      SENTRY_CLI: getsentry/sentry-cli:3.8.2@sha256:633122f5fbd774716a0ebbcd7ece9c0584aa781cc61a84e7ce57964c635d6559
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.SENTRY_AUTH_TOKEN != ''
+        with:
+          persist-credentials: false
+          # set-commits --auto walks back to the previous release's commit.
+          fetch-depth: 0
+      - name: Create the Sentry release with its commits and a production deploy
+        if: env.SENTRY_AUTH_TOKEN != ''
+        run: |
+          # Run as the workspace owner so libgit2 accepts the checkout.
+          cli() {
+            docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$GITHUB_WORKSPACE:/work" \
+              -e SENTRY_AUTH_TOKEN -e SENTRY_ORG -e SENTRY_PROJECT "$SENTRY_CLI" "$@"
+          }
+          cli releases new "$RELEASE"
+          cli releases set-commits "$RELEASE" --auto --ignore-missing
+          cli releases finalize "$RELEASE"
+          cli deploys new --release "$RELEASE" --env production

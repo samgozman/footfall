@@ -4,6 +4,7 @@ package jobs
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -20,6 +21,8 @@ const (
 	rollupDays      = 3
 	rollupLookback  = 48 * time.Hour
 )
+
+var errPanicked = errors.New("job panicked")
 
 // Scheduler owns the maintenance loop.
 type Scheduler struct {
@@ -84,7 +87,16 @@ func (s *Scheduler) RunDue(ctx context.Context) {
 func (s *Scheduler) run(ctx context.Context, name string, every time.Duration, fn func(context.Context, time.Time) error) bool {
 	now := s.Now()
 	start := time.Now()
-	ran, err := s.Store.RunExclusive(ctx, name, every, now, func(ctx context.Context) error { return fn(ctx, now) })
+	ran, err := s.Store.RunExclusive(ctx, name, every, now, func(ctx context.Context) (err error) {
+		// A panicking job fails like any other instead of taking the server down.
+		defer func() {
+			if v := recover(); v != nil {
+				reporting.CapturePanic(v, map[string]string{"job": name})
+				err = fmt.Errorf("%w: %v", errPanicked, v)
+			}
+		}()
+		return fn(ctx, now)
+	})
 	if ran || err != nil {
 		reporting.CheckIn(name, every, time.Since(start), err)
 	}
@@ -92,7 +104,9 @@ func (s *Scheduler) run(ctx context.Context, name string, every time.Duration, f
 	case err != nil:
 		s.Metrics.JobRuns.WithLabelValues(name, "error").Inc()
 		s.Logger.ErrorContext(ctx, "job failed", slog.String("job", name), slog.Any("error", err))
-		reporting.CaptureError(err, map[string]string{"job": name})
+		if !errors.Is(err, errPanicked) {
+			reporting.CaptureError(err, map[string]string{"job": name})
+		}
 		return false
 	case ran:
 		s.Metrics.JobRuns.WithLabelValues(name, "ok").Inc()

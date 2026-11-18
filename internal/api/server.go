@@ -109,7 +109,10 @@ func NewHandler(d Deps) (http.Handler, error) {
 		},
 		ResponseErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
 			d.Logger.ErrorContext(r.Context(), "request failed", slog.String("route", r.URL.Path), slog.Any("error", err))
-			reporting.CaptureError(err, map[string]string{"route": r.URL.Path})
+			// A client that hung up cancels the request's database work; that's not a server fault.
+			if r.Context().Err() == nil {
+				reporting.CaptureError(err, map[string]string{"route": r.URL.Path})
+			}
 			writeError(w, http.StatusInternalServerError, "internal error")
 		},
 	})

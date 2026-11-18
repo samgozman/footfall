@@ -95,7 +95,7 @@ func withStore(ctx context.Context, getenv func(string) string, fn func(*store.S
 	return fn(s)
 }
 
-func serve(ctx context.Context, getenv func(string) string) error {
+func serve(ctx context.Context, getenv func(string) string) (err error) {
 	cfg, err := config.LoadServer(getenv)
 	if err != nil {
 		return err
@@ -110,6 +110,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		return fmt.Errorf("sentry: %w", err)
 	}
 	defer flush()
+	defer func() { reporting.CaptureError(err, map[string]string{"component": "serve"}) }()
 
 	s, err := store.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
@@ -150,9 +151,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	})
 	logger.InfoContext(ctx, "serving", slog.String("listen", cfg.Listen), slog.String("metrics", cfg.MetricsListen),
 		slog.Bool("sentry", cfg.SentryDSN != ""))
-	err = g.Wait()
-	reporting.CaptureError(err, map[string]string{"component": "serve"})
-	return err
+	return g.Wait()
 }
 
 func listen(ctx context.Context, addr string, h http.Handler) error {

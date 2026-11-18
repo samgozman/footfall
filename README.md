@@ -90,7 +90,7 @@ The Swift client package is built from these rules:
 
 ## Deploying
 
-The `docker` CI job publishes `ghcr.io/samgozman/footfall-server:{latest,sha-<commit>}` on every push to `main` once tests, lint and the generate check pass. It then moves the `deploy` branch, which the host deploys from.
+The `docker` CI job publishes `ghcr.io/samgozman/footfall-server:{latest,sha-<commit>}` on every push to `main` once tests, lint and the generate check pass. It then moves the `deploy` branch, which the host deploys from, and, when the `SENTRY_AUTH_TOKEN` secret is set, creates the Sentry release `footfall@<commit>` with its commits and a `production` deploy.
 
 The production stack (server and Postgres) is [`deploy/compose.yaml`](deploy/compose.yaml). `FOOTFALL_TRUSTED_PROXIES` must cover the Docker network the reverse proxy reaches the app from; otherwise every client shares the proxy's IP and its rate limits. Keep the domain DNS-only behind Cloudflare for the same reason.
 

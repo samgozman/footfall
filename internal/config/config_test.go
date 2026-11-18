@@ -23,6 +23,9 @@ func TestLoadServerDefaults(t *testing.T) {
 	if cfg.IdentityRetentionDays != 1095 || cfg.RawRetentionDays != 0 {
 		t.Errorf("retention defaults: %d %d", cfg.IdentityRetentionDays, cfg.RawRetentionDays)
 	}
+	if cfg.SentryDSN != "" || cfg.SentryEnvironment != "production" || cfg.SentryRelease != "" {
+		t.Errorf("sentry defaults: %q %q %q", cfg.SentryDSN, cfg.SentryEnvironment, cfg.SentryRelease)
+	}
 	if cfg.LogLevel != slog.LevelInfo || len(cfg.TrustedProxies) != 0 {
 		t.Errorf("unexpected defaults: %+v", cfg)
 	}
@@ -35,6 +38,9 @@ func TestLoadServerValues(t *testing.T) {
 		"FOOTFALL_IDENTITY_RETENTION_DAYS": "30",
 		"FOOTFALL_RAW_RETENTION_DAYS":      "400",
 		"FOOTFALL_LOG_LEVEL":               "debug",
+		"SENTRY_DSN":                       " https://key@o0.ingest.sentry.io/1 ",
+		"SENTRY_ENVIRONMENT":               "staging",
+		"SENTRY_RELEASE":                   "footfall@abc",
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -45,6 +51,9 @@ func TestLoadServerValues(t *testing.T) {
 	if cfg.IdentityRetentionDays != 30 || cfg.RawRetentionDays != 400 || cfg.LogLevel != slog.LevelDebug {
 		t.Errorf("values: %+v", cfg)
 	}
+	if cfg.SentryDSN != "https://key@o0.ingest.sentry.io/1" || cfg.SentryEnvironment != "staging" || cfg.SentryRelease != "footfall@abc" {
+		t.Errorf("sentry: %q %q %q", cfg.SentryDSN, cfg.SentryEnvironment, cfg.SentryRelease)
+	}
 }
 
 func TestLoadServerErrors(t *testing.T) {
@@ -52,11 +61,12 @@ func TestLoadServerErrors(t *testing.T) {
 		"FOOTFALL_TRUSTED_PROXIES":         "nope",
 		"FOOTFALL_IDENTITY_RETENTION_DAYS": "-1",
 		"FOOTFALL_LOG_LEVEL":               "loud",
+		"SENTRY_DSN":                       "not a dsn",
 	}))
 	if err == nil {
 		t.Fatal("expected an error")
 	}
-	for _, want := range []string{"DATABASE_URL", "FOOTFALL_TRUSTED_PROXIES", "FOOTFALL_IDENTITY_RETENTION_DAYS", "FOOTFALL_LOG_LEVEL"} {
+	for _, want := range []string{"DATABASE_URL", "FOOTFALL_TRUSTED_PROXIES", "FOOTFALL_IDENTITY_RETENTION_DAYS", "FOOTFALL_LOG_LEVEL", "SENTRY_DSN"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q does not mention %s", err, want)
 		}

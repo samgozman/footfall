@@ -16,6 +16,9 @@ COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certifica
 COPY --from=build /usr/share/zoneinfo /usr/share/zoneinfo
 COPY --from=build /out/tmp /tmp
 COPY --from=build /out/footfall-server /footfall-server
+# Set by CI to footfall@<commit sha>; .git isn't in the build context, so the SDK can't find it.
+ARG SENTRY_RELEASE=""
+ENV SENTRY_RELEASE=${SENTRY_RELEASE}
 USER 65532:65532
 EXPOSE 8080
 ENTRYPOINT ["/footfall-server"]

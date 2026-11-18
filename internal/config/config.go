@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"net/url"
 	"strconv"
 	"strings"
 )
@@ -20,6 +21,10 @@ type Server struct {
 	RawRetentionDays      int
 	LogLevel              slog.Level
 	ReaderPassword        string
+	// Sentry is off when SentryDSN is empty.
+	SentryDSN         string
+	SentryEnvironment string
+	SentryRelease     string
 }
 
 // LoadDatabase reads only what commands that touch the database need.
@@ -34,14 +39,23 @@ func LoadDatabase(getenv func(string) string) (string, error) {
 // LoadServer reads and validates the full server configuration.
 func LoadServer(getenv func(string) string) (Server, error) {
 	var errList []error
-	url, err := LoadDatabase(getenv)
+	dbURL, err := LoadDatabase(getenv)
 	errList = append(errList, err)
 
 	cfg := Server{
-		DatabaseURL:    url,
+		DatabaseURL:    dbURL,
 		Listen:         withDefault(getenv("FOOTFALL_LISTEN"), ":8080"),
 		MetricsListen:  withDefault(getenv("FOOTFALL_METRICS_LISTEN"), ":9090"),
 		ReaderPassword: getenv("FOOTFALL_READER_PASSWORD"),
+
+		SentryDSN:         strings.TrimSpace(getenv("SENTRY_DSN")),
+		SentryEnvironment: withDefault(getenv("SENTRY_ENVIRONMENT"), "production"),
+		SentryRelease:     strings.TrimSpace(getenv("SENTRY_RELEASE")),
+	}
+	if cfg.SentryDSN != "" {
+		if u, err := url.Parse(cfg.SentryDSN); err != nil || u.User == nil || u.Host == "" {
+			errList = append(errList, errors.New("SENTRY_DSN: want a DSN like https://key@o0.ingest.sentry.io/1"))
+		}
 	}
 
 	cfg.TrustedProxies, err = parsePrefixes(getenv("FOOTFALL_TRUSTED_PROXIES"))

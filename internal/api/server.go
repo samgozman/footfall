@@ -20,6 +20,7 @@ import (
 	"github.com/samgozman/footfall/internal/ingest"
 	"github.com/samgozman/footfall/internal/metrics"
 	"github.com/samgozman/footfall/internal/ratelimit"
+	"github.com/samgozman/footfall/internal/reporting"
 	"github.com/samgozman/footfall/internal/store"
 )
 
@@ -108,6 +109,10 @@ func NewHandler(d Deps) (http.Handler, error) {
 		},
 		ResponseErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
 			d.Logger.ErrorContext(r.Context(), "request failed", slog.String("route", r.URL.Path), slog.Any("error", err))
+			// A client that hung up cancels the request's database work; that's not a server fault.
+			if r.Context().Err() == nil {
+				reporting.CaptureError(err, map[string]string{"route": r.URL.Path})
+			}
 			writeError(w, http.StatusInternalServerError, "internal error")
 		},
 	})
@@ -117,7 +122,7 @@ func NewHandler(d Deps) (http.Handler, error) {
 			writeError(w, http.StatusBadRequest, err.Error())
 		},
 	})
-	return withMetrics(d.Metrics, withRequestInfo(d.TrustedProxies, validator(routes))), nil
+	return withMetrics(d.Metrics, withRecover(d.Logger, withRequestInfo(d.TrustedProxies, validator(routes)))), nil
 }
 
 // GetHealthz reports whether the database answers.

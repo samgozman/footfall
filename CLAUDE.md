@@ -34,6 +34,7 @@ Set `FOOTFALL_TEST_DATABASE_URL` (a superuser URL) to run the DB tests against a
 | `internal/geo` | Embedded tz→country (`zone.tab` + links), alpha-3→alpha-2, currency and macro-region tables |
 | `internal/ratelimit` | In-memory token buckets keyed per install or IP, with idle eviction |
 | `internal/metrics` | Prometheus collectors on a private registry |
+| `internal/reporting` | Optional Sentry client: errors, panics and job cron check-ins. Off without `SENTRY_DSN`; `scrub` strips request and user data |
 | `internal/errs` | `errs.Close`, `errs.Rollback` for deferred cleanup |
 | `observability/grafana` | Dashboard JSON |
 
@@ -54,6 +55,7 @@ Request path: metrics → `withRequestInfo` (256 KiB cap, gzip, raw bytes kept f
 ## Privacy rules (enforced in code and review)
 
 - Never persist or log IPs, User-Agents, request headers or request bodies. There are no per-request access logs. Log a key id only through `auth.ShortHash`.
+- Send Sentry only errors, stacks and fixed tags (`route`, `job`). Never put anything request- or user-derived on a Sentry scope; `reporting.scrub` and its leak test are the backstop, not the plan.
 - Properties are enum-like only (see `ingest.checkValue`). Don't loosen this without a reason in the PR.
 - Consent is stored only as daily aggregates. Unknown apps get the same 204 as known ones.
 - Anything new keyed by `install_id` or `user_id` must be handled in `anonymize`, and the no-leftovers test must cover it.

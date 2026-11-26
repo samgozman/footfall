@@ -236,6 +236,9 @@ func TestSessionAndFlowViews(t *testing.T) {
 		{EventID: "4", Name: "subscription.create.completed", TS: at(40), SessionID: "s1", Seq: 4, Screen: "subscription.form", FlowID: "f1"},
 		{EventID: "5", Name: "price_history.add.started", TS: at(50), SessionID: "s1", Seq: 5, Screen: "detail", FlowID: "f2", ParentFlowID: "f1"},
 		{EventID: "6", Name: "session.end", TS: at(60), SessionID: "s1", Seq: 6},
+		// f2 outlives an app switch: it finishes in the next session and is still one flow.
+		{EventID: "7", Name: "session.start", TS: at(70), SessionID: "s2", Seq: 1, Props: map[string]any{"entry": "resume"}},
+		{EventID: "8", Name: "price_history.add.completed", TS: at(80), SessionID: "s2", Seq: 2, Screen: "detail", FlowID: "f2", ParentFlowID: "f1"},
 	}
 	_, err = s.WriteBatch(ctx, store.Batch{AppID: "recurred", BatchID: "b", InstallID: in.ID, ReceivedAt: now, Events: events})
 	if err != nil {
@@ -250,20 +253,20 @@ func TestSessionAndFlowViews(t *testing.T) {
 	if err != nil || entry != "widget" || exit != "detail" || n != 6 || dur != time.Minute {
 		t.Errorf("v_sessions: entry=%q exit=%q events=%d duration=%v err=%v", entry, exit, n, dur, err)
 	}
-	rows, err := s.Pool().Query(ctx, "select flow, status, coalesce(parent_flow_id, '') from v_flows order by flow_id")
+	rows, err := s.Pool().Query(ctx, "select flow, status, coalesce(parent_flow_id, ''), session_id from v_flows order by flow_id")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer rows.Close()
 	var got []string
 	for rows.Next() {
-		var flow, status, parent string
-		if err := rows.Scan(&flow, &status, &parent); err != nil {
+		var flow, status, parent, session string
+		if err := rows.Scan(&flow, &status, &parent, &session); err != nil {
 			t.Fatal(err)
 		}
-		got = append(got, flow+"/"+status+"/"+parent)
+		got = append(got, flow+"/"+status+"/"+parent+"/"+session)
 	}
-	want := []string{"subscription.create/completed/", "price_history.add/open/f1"}
+	want := []string{"subscription.create/completed//s1", "price_history.add/completed/f1/s1"}
 	if len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
 		t.Errorf("v_flows = %v, want %v", got, want)
 	}

@@ -30,6 +30,9 @@ import (
 	"github.com/samgozman/footfall/internal/store"
 )
 
+// version is set at build time with -ldflags "-X main.version=...".
+var version = "dev"
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -43,6 +46,7 @@ func rootCmd(getenv func(string) string, out io.Writer) *cobra.Command {
 	root := &cobra.Command{
 		Use:           "footfall-server",
 		Short:         "Self-hosted multi-app telemetry server",
+		Version:       version,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE:          func(cmd *cobra.Command, _ []string) error { return serve(cmd.Context(), getenv) },
@@ -231,7 +235,7 @@ func appAddCmd(getenv func(string) string) *cobra.Command {
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&a.ID, "id", "", "app id slug, e.g. recurred")
+	f.StringVar(&a.ID, "id", "", "app id slug, e.g. myapp")
 	f.StringVar(&a.Name, "name", "", "display name")
 	f.StringVar(&a.TeamID, "team", "", "Apple Team ID")
 	f.StringArrayVar(&a.BundleIDs, "bundle", nil, "bundle id (repeatable)")

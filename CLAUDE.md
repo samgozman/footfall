@@ -52,6 +52,16 @@ Request path: metrics → `withRequestInfo` (256 KiB cap, gzip, raw bytes kept f
 - Pin every third-party dependency to something immutable, with the human version next to it: GitHub Actions by commit SHA plus `# vX.Y.Z`, container images (Dockerfile `FROM` and `syntax`, compose, `storetest.Image`, BuildKit, the reaper pre-pull in CI) as `name:tag@sha256:...`, Go modules through `go.mod` and `go.sum`, and tools through `go install`/`go tool` so the checksum database verifies them. Update a pin by changing the digest and the version together.
 - Every change ends green on `make lint test`.
 
+### Commit messages
+
+Follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/):
+`<type>[optional scope]: <description>`.
+
+**Types**: `feat`, `fix`, `chore`, `docs`, `test`, `ci`, `refactor`, `perf`,
+`style`, `build`, `revert`. Use the package name as the scope where it fits,
+e.g. `fix(store): …`. The body explains why. PR titles follow the same format,
+since they become the squash-merge commit.
+
 ## Privacy rules (enforced in code and review)
 
 - Never persist or log IPs, User-Agents, request headers or request bodies. There are no per-request access logs. Log a key id only through `auth.ShortHash`.

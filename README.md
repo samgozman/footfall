@@ -1,5 +1,10 @@
 # footfall
 
+[![CI](https://github.com/samgozman/footfall/actions/workflows/ci.yml/badge.svg)](https://github.com/samgozman/footfall/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/samgozman/footfall)](https://github.com/samgozman/footfall/releases)
+[![Go Report Card](https://goreportcard.com/badge/github.com/samgozman/footfall)](https://goreportcard.com/report/github.com/samgozman/footfall)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 A small self-hosted telemetry server for native apps. It takes product-usage events from apps, checks that they come from a genuine copy of the app (Apple App Attest), and stores them in Postgres so you can analyse them with SQL from Grafana or from an LLM connected over MCP with a read-only role.
 
 - One ingest API for many apps, registered from the CLI.
@@ -9,22 +14,24 @@ A small self-hosted telemetry server for native apps. It takes product-usage eve
 - Privacy is enforced on the server: no IPs are stored, free-text properties are rejected, consent counts are kept only as aggregates, and withdrawn or expired identities are anonymized.
 - It ships as one static binary in a `FROM scratch` image and needs only one Postgres. There is no admin UI.
 
+> **Status:** pre-1.0. The API and the schema can still change between minor versions, and [CHANGELOG.md](CHANGELOG.md) says when they do.
+
 ## Quick start
 
 ```sh
 make dev            # Postgres in Docker + the server on :8080 (metrics on :9090)
 
 export DATABASE_URL='postgres://footfall:footfall@localhost:5432/footfall?sslmode=disable'
-go run ./cmd/footfall-server app add --id recurred --name Recurred \
-  --team ABCDE12345 --bundle samgozman.recurred-ios --env production
+go run ./cmd/footfall-server app add --id myapp --name "My App" \
+  --team ABCDE12345 --bundle com.example.myapp --env production
 go run ./cmd/footfall-server app list
 ```
 
 Register a separate app for debug and TestFlight builds so their data never mixes with production. TestFlight builds attest in the production environment, so allow both environments:
 
 ```sh
-footfall-server app add --id recurred-dev --name "Recurred (dev)" --team ABCDE12345 \
-  --bundle samgozman.recurred-ios --bundle samgozman.recurred-ios.debug --env development --env production
+footfall-server app add --id myapp-dev --name "My App (dev)" --team ABCDE12345 \
+  --bundle com.example.myapp --bundle com.example.myapp.debug --env development --env production
 ```
 
 ## CLI
@@ -90,11 +97,22 @@ The Swift client package is built from these rules:
 
 ## Deploying
 
-The `docker` CI job publishes `ghcr.io/samgozman/footfall-server:{latest,sha-<commit>}` on every push to `main` once tests, lint and the generate check pass. It then moves the `deploy` branch, which the host deploys from, and, when the `SENTRY_AUTH_TOKEN` secret is set, creates the Sentry release `footfall@<commit>` with its commits and a `production` deploy.
+Images are published to `ghcr.io/samgozman/footfall-server` for `linux/amd64` and `linux/arm64`:
 
-The production stack (server and Postgres) is [`deploy/compose.yaml`](deploy/compose.yaml). `FOOTFALL_TRUSTED_PROXIES` must cover the Docker network the reverse proxy reaches the app from; otherwise every client shares the proxy's IP and its rate limits. Keep the domain DNS-only behind Cloudflare for the same reason.
+| Tag | Tracks |
+| --- | --- |
+| `X.Y.Z`, `X.Y` | Tagged releases. Pin one of these |
+| `latest`, `sha-<commit>` | Every push to `main` (amd64 only) |
 
-The image has no shell, so check `GET /healthz` from outside. Only `:8080` goes through the reverse proxy. Run CLI commands with `docker exec <container> /footfall-server ...`.
+You need the image, one Postgres and a reverse proxy in front of `:8080`. `serve` applies migrations on start. [`deploy/compose.yaml`](deploy/compose.yaml) is a working example of the server with its Postgres; replace its `SERVICE_PASSWORD_*` variables with your own secrets.
+
+- Set `FOOTFALL_TRUSTED_PROXIES` to the network your reverse proxy reaches the app from. Otherwise every client shares the proxy's IP and its rate limits. A CDN that proxies traffic (such as Cloudflare in proxied mode) hides client IPs the same way unless you trust its ranges too.
+- Expose only `:8080`. Keep `/metrics` on `:9090` private.
+- The image has no shell, so probe `GET /healthz` from outside. Run CLI commands with `docker exec <container> /footfall-server ...`, and check the build with `footfall-server --version`.
+
+### This repository's own deployment
+
+On every push to `main`, CI publishes `latest` and `sha-<commit>` and moves the `deploy` branch, which the maintainer's host deploys from. When the `SENTRY_AUTH_TOKEN` secret is set, CI also creates the Sentry release `footfall@<commit>` with its commits and a `production` deploy. Pushing a `vX.Y.Z` tag runs [`release.yml`](.github/workflows/release.yml), which publishes the multi-arch image with provenance and an SBOM, then creates the GitHub release.
 
 ## Analysis
 
@@ -110,3 +128,11 @@ Point Grafana and any MCP at the `footfall_reader` role. It can read the views, 
 | `v_consent_rate`, `v_consent_by_source` | Weekly opt-in rate per platform; per source with withdrawals and net opt-ins |
 
 Two tunables live in the `settings` table: `display_k` (default 5) and `anon_country_min_installs` (default 20).
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Report security issues privately, as [SECURITY.md](SECURITY.md) describes.
+
+## License
+
+[MIT](LICENSE)

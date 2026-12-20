@@ -1,6 +1,7 @@
 GOLANGCI_LINT_VERSION := v2.15.0
 GOLANGCI_LINT := $(CURDIR)/bin/golangci-lint
 DEV_DATABASE_URL := postgres://footfall:footfall@localhost:5432/footfall?sslmode=disable
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
 .PHONY: generate build test cover lint lint-build fmt tidy dev docker
 
@@ -8,7 +9,7 @@ generate:
 	go generate ./...
 
 build:
-	CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o bin/footfall-server ./cmd/footfall-server
+	CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/footfall-server ./cmd/footfall-server
 
 test:
 	go test -race ./...
@@ -36,4 +37,4 @@ dev:
 	DATABASE_URL="$(DEV_DATABASE_URL)" FOOTFALL_LOG_LEVEL=debug SENTRY_ENVIRONMENT=development go run ./cmd/footfall-server
 
 docker:
-	docker build -t footfall-server:dev .
+	docker build --build-arg VERSION=$(VERSION) -t footfall-server:dev .

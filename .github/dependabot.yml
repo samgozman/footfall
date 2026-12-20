@@ -1,0 +1,29 @@
+# storetest.Image and the BuildKit pins in the workflows aren't files Dependabot reads: bump them by hand
+# together with the Postgres compose pins it opens a PR for.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      go-modules:
+        patterns: ["*"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker-compose
+    directories: ["/", "/deploy"]
+    schedule:
+      interval: weekly
+    groups:
+      postgres:
+        patterns: ["postgres"]

@@ -1,0 +1,25 @@
+name: Bug report
+description: Something doesn't work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Don't paste IPs, install ids, attestation objects or real event payloads. Redact them.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `footfall-server --version`, or the image tag
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what you got instead. Include log lines and status codes.
+    validations:
+      required: true
+  - type: input
+    id: postgres
+    attributes:
+      label: Postgres version

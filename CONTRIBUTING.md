@@ -23,6 +23,17 @@ To run the DB tests against an existing Postgres instead of a container, set `FO
 - Pin every third-party dependency to something immutable: actions by commit SHA plus `# vX.Y.Z`, images as `name:tag@sha256:...`.
 - Comments explain why, not what. Every `//nolint` names the linter and the reason.
 
+## Commit messages
+
+Follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/):
+`<type>[optional scope]: <description>`.
+
+Types: `feat`, `fix`, `chore`, `docs`, `test`, `ci`, `refactor`, `perf`, `style`,
+`build`, `revert`. Use the package name as the scope where it fits, e.g.
+`fix(store): count a flow once when it spans sessions`.
+
+Each commit does one thing, and its body explains why. PR titles use the same format.
+
 ## Privacy
 
 These rules are why footfall exists, so reviews enforce them:
